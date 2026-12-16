@@ -1,0 +1,495 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>SportWire Studio</title>
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<div id="app">
+
+  <header class="topbar">
+    <button class="icon-btn" id="btnLeftToggle" title="Компоненты — показать/скрыть панель">
+      <svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+    </button>
+    <div class="brand">
+      <svg class="logo" viewBox="0 0 40 40" aria-hidden="true">
+        <rect x="1" y="1" width="38" height="38" rx="10" fill="#12181f" stroke="#2b3948"/>
+        <path d="M9 14h7l4 12h11" fill="none" stroke="#ff7a1a" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+        <circle cx="9" cy="14" r="2.6" fill="#ff7a1a"/>
+        <circle cx="31" cy="26" r="2.6" fill="#31d0aa"/>
+        <path d="M9 26h6M25 14h6" stroke="#3d5063" stroke-width="2" stroke-linecap="round"/>
+      </svg>
+      <div class="brand-text">
+        <span class="brand-name">SportWire</span>
+        <span class="brand-sub">Studio · схемы электропроводок</span>
+      </div>
+    </div>
+
+    <input id="projTitle" class="proj-title" value="Новый проект" spellcheck="false" title="Название проекта">
+
+    <div class="view-switch" role="tablist" aria-label="Вид проекта">
+      <button class="view-btn" data-view="principal">Принципиальная схема</button>
+      <button class="view-btn active" data-view="schem">Схема</button>
+      <button class="view-btn" data-view="harness">Жгуты</button>
+      <button class="view-btn" data-view="3d">3D</button>
+    </div>
+    <button class="btn ghost harness-only braid-top-btn" id="btnBraid" title="Расчёт длин проводов и визуал концентричного плетения">Плетение</button>
+
+    <div class="tb-group">
+      <button class="icon-btn" id="btnNew" title="Создать проект — менеджер проектов (Ctrl+N)">
+        <svg viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></svg>
+      </button>
+      <button class="icon-btn" id="btnOpen" title="Открыть проект — галерея проектов (Ctrl+O)">
+        <svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+      </button>
+      <button class="icon-btn" id="btnSave" title="Сохранить проект (Ctrl+S)">
+        <svg viewBox="0 0 24 24"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><path d="M17 21v-8H7v8M7 3v5h8"/></svg>
+      </button>
+      <span class="tb-sep"></span>
+      <button class="icon-btn" id="btnUndo" title="Отменить (Ctrl+Z)">
+        <svg viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h11a4 4 0 0 1 0 8h-1"/></svg>
+      </button>
+      <button class="icon-btn" id="btnRedo" title="Повторить (Ctrl+Y)">
+        <svg viewBox="0 0 24 24"><path d="m15 14 5-5-5-5"/><path d="M20 9H9a4 4 0 0 0 0 8h1"/></svg>
+      </button>
+    </div>
+
+    <div class="spacer"></div>
+
+    <div class="tb-group account-group">
+      <button class="icon-btn settings-btn" id="btnSettings" title="Настройки приложения" aria-label="Настройки приложения">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.88l.06.06-2.83 2.83-.06-.06a1.7 1.7 0 0 0-1.88-.34 1.7 1.7 0 0 0-1.03 1.56V21h-4v-.09A1.7 1.7 0 0 0 8.97 19.3a1.7 1.7 0 0 0-1.88.34l-.06.06-2.83-2.83.06-.06A1.7 1.7 0 0 0 4.7 15 1.7 1.7 0 0 0 3.13 14H3v-4h.09A1.7 1.7 0 0 0 4.7 8.97a1.7 1.7 0 0 0-.34-1.88l-.06-.06 2.83-2.83.06.06A1.7 1.7 0 0 0 9.07 4.7 1.7 1.7 0 0 0 10.1 3.13V3h4v.09a1.7 1.7 0 0 0 1.03 1.56 1.7 1.7 0 0 0 1.88-.34l.06-.06 2.83 2.83-.06.06A1.7 1.7 0 0 0 19.3 9.07a1.7 1.7 0 0 0 1.57 1.03H21v4h-.09A1.7 1.7 0 0 0 19.4 15z"/></svg>
+      </button>
+      <button class="icon-btn account-btn" id="btnAccount" title="Войти или создать учётную запись" aria-label="Учётная запись">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-6.5 8-6.5s8 2.5 8 6.5"/></svg>
+      </button>
+    </div>
+
+    <div class="tb-group">
+      <button class="icon-btn" id="btnChecksTop" title="Проверки">
+        <svg viewBox="0 0 24 24"><path d="M12 3l7 3v6c0 4-3 7-7 9-4-2-7-5-7-9V6z"/><path d="M8.5 12l2.5 2.5 4.5-5"/></svg>
+      </button>
+      <button class="icon-btn" id="btnSpecTop" title="Спецификация">
+        <svg viewBox="0 0 24 24"><path d="M8 6h11M8 12h11M8 18h11"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/></svg>
+      </button>
+    </div>
+
+    <div class="tb-group zoom-group">
+      <button class="icon-btn small" id="btnZoomOut" title="Уменьшить">
+        <svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg>
+      </button>
+      <button class="zoom-val" id="zoomVal" title="Сбросить масштаб">100%</button>
+      <button class="icon-btn small" id="btnZoomIn" title="Увеличить">
+        <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+      </button>
+      <button class="icon-btn small" id="btnFit" title="Показать всё (0)">
+        <svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
+      </button>
+    </div>
+
+    <div class="tb-group export-group">
+      <button class="btn ghost" id="btnPng" title="Экспорт схемы в PNG">PNG</button>
+      <button class="btn ghost" id="btnPdf" title="Экспорт схемы в PDF">PDF</button>
+      <button class="icon-btn" id="btnPrint" title="Печать (Ctrl+P)">
+        <svg viewBox="0 0 24 24"><path d="M6 9V3h12v6M6 18H4a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="7" rx="1"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <main class="layout">
+    <aside class="side left">
+      <div class="principal-side" id="principalSide">
+        <div class="ps-head">
+          <div class="ps-head-row">
+            <div>
+              <div class="ps-eyebrow">Принципиальная схема</div>
+              <div class="ps-title">Листы</div>
+            </div>
+          </div>
+          <div class="ps-head-acts">
+            <button class="btn primary ps-add" id="btnPageAdd" title="Создать новый лист в текущей сборке">+ Лист</button>
+            <button class="btn ghost ps-add" id="btnAssemblyAdd" title="Создать сборку листов">+ Сборка</button>
+          </div>
+        </div>
+        <div id="principalPages" class="principal-pages scroll"></div>
+        <div class="ps-foot">Сборки и листы сохраняются вместе с проектом. Компоненты добавляйте из панели внизу.</div>
+      </div>
+      <div class="harness-side" id="harnessSide">
+        <div class="hm-head">
+          <div>
+            <div class="ps-eyebrow">Вкладка «Жгуты»</div>
+            <div class="ps-title">Материалы жгута</div>
+          </div>
+        </div>
+        <div class="search-row hm-search">
+          <svg viewBox="0 0 24 24" class="search-ico"><circle cx="11" cy="11" r="7"/><path d="m16.5 16.5 4 4"/></svg>
+          <input id="hmSearch" placeholder="Поиск материалов" spellcheck="false">
+        </div>
+        <div class="hm-tabs" id="hmTabs" role="tablist" aria-label="Категории материалов">
+          <button class="hm-tab active" type="button" data-hm-cat="all">Все</button>
+          <button class="hm-tab" type="button" data-hm-cat="shrink">Термоусадка</button>
+          <button class="hm-tab" type="button" data-hm-cat="corr">Гофра</button>
+          <button class="hm-tab" type="button" data-hm-cat="crimp">Клеммы</button>
+        </div>
+        <div id="hmList" class="hm-list scroll"></div>
+        <div class="hm-foot">Справочник материалов для сборки жгутов. Нажмите на карточку, чтобы увидеть размеры и применение.</div>
+      </div>
+      <div class="side-tabs">
+        <button class="side-tab active" data-tab="lib">Компоненты</button>
+        <button class="side-tab" data-tab="wires">Провода</button>
+        <button class="side-tab" data-tab="devices">Устройства</button>
+      </div>
+      <div class="search-row">
+        <svg viewBox="0 0 24 24" class="search-ico"><circle cx="11" cy="11" r="7"/><path d="m16.5 16.5 4 4"/></svg>
+        <input id="search" placeholder="Поиск компонента" spellcheck="false">
+      </div>
+      <div id="palette" class="palette scroll"></div>
+    </aside>
+
+    <section class="canvas-wrap" id="canvasWrap">
+      <svg id="board">
+        <defs>
+          <pattern id="gridMinor" width="20" height="20" patternUnits="userSpaceOnUse">
+            <circle cx="1" cy="1" r="1" fill="#1b2530"/>
+          </pattern>
+          <pattern id="gridMajor" width="100" height="100" patternUnits="userSpaceOnUse">
+            <rect width="100" height="100" fill="url(#gridMinor)"/>
+            <path d="M0 0H100M0 0V100" stroke="#141c25" stroke-width="1"/>
+          </pattern>
+        </defs>
+        <g id="viewport">
+          <rect id="gridRect" x="-6000" y="-6000" width="12000" height="12000" fill="url(#gridMajor)"/>
+          <g id="layerWires"></g>
+          <g id="layerComps"></g>
+          <g id="layerOverlay"></g>
+        </g>
+      </svg>
+
+      <div class="empty-state" id="emptyState">
+        <div class="empty-card">
+          <div class="empty-badge">SportWire Studio</div>
+          <h1>Схема электропроводки<br>спортивного автомобиля</h1>
+          <p>Создайте собственный компонент в панели «Компоненты» (иконка ☰ слева вверху) или добавьте устройство PDM30 / G4X Fury во вкладке «Устройства» — контакты соединяются проводами с цветовой маркировкой и сечением.</p>
+          <div class="empty-actions">
+            <button class="btn ghost" id="btnBlank">Начать с пустого листа</button>
+          </div>
+          <div class="empty-hints">
+            <span><b>Пробел</b> панорама</span><span><b>Колесо</b> масштаб</span><span><b>Двойной клик</b> по проводу — изгиб</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="principal-hint hidden" id="principalHint">
+        <div class="ph-badge">Лист А4 пустой</div>
+        <b>Принципиальная схема</b>
+        <span>Добавьте компоненты из панели внизу. Тяните маркеры блока, чтобы менять размер, а для связи нажмите на край одного блока и затем на край другого.</span>
+      </div>
+
+      <div class="principal-tray" id="principalTray" aria-label="Компоненты основной схемы">
+        <div class="pt-head">
+          <div class="pt-title-wrap"><span class="pt-title">Компоненты основной схемы</span><span class="pt-count" id="ptCount">0</span></div>
+          <span class="pt-hint">Клик — добавить на лист · перетащите в нужное место · ✓ — уже на листе</span>
+        </div>
+        <div class="pt-list" id="ptList"></div>
+      </div>
+
+      <div class="wire-hint" id="wireHint" hidden>Тяните провод: кликните по контакту назначения · <b>Esc</b> отмена</div>
+      <div class="d3-hint" id="d3hint">
+        <span><b>Тяните</b> — по полу</span>
+        <span><b>Shift</b> + тяните — высота</span>
+        <span><b>Пустое место</b> — вращение</span>
+        <span><b>Колесо</b> — масштаб</span>
+      </div>
+      <div id="hPinout" class="h-pinout" hidden></div>
+    </section>
+
+    <aside class="side right">
+      <div class="side-tabs">
+        <button class="side-tab active" data-tab="props">Свойства</button>
+        <button class="side-tab" data-tab="checks">Проверки</button>
+        <button class="side-tab" data-tab="spec">Спецификация</button>
+      </div>
+      <div id="inspector" class="inspector scroll"></div>
+    </aside>
+  </main>
+
+  <footer class="statusbar">
+    <div class="status-left">
+      <span id="statCoords">x 0 · y 0</span>
+      <span class="dot-sep"></span>
+      <span id="statCounts">0 компонентов · 0 проводов</span>
+    </div>
+    <div class="status-right">
+      <span id="statSave" class="save-ind">Автосохранение включено</span>
+      <span class="dot-sep"></span>
+      <span id="statZoom">100%</span>
+    </div>
+  </footer>
+</div>
+
+<div id="typeModal" class="modal" hidden>
+  <div class="modal-card">
+    <h3>Свой компонент</h3>
+    <p class="modal-sub">На схеме будет компактная иконка и таблица контактов. Названия контактов можно переименовать у каждого экземпляра.</p>
+    <label>Название</label>
+    <input id="typeName" class="input" placeholder="Разъём DT8">
+    <label>Префикс обозначения</label>
+    <input id="typePrefix" class="input" value="X">
+    <label>Категория</label>
+    <select id="typeCat" class="input">
+      <option value="Питание">Питание</option>
+      <option value="Коммутация">Коммутация</option>
+      <option value="Управление">Управление</option>
+      <option value="Исполнители">Исполнители</option>
+      <option value="Датчики">Датчики</option>
+      <option value="Пассивные элементы">Пассивные элементы</option>
+      <option value="Соединитель">Соединитель</option>
+      <option value="Пользовательские" selected>Пользовательские</option>
+    </select>
+    <div class="row2">
+      <div class="field"><label>Количество контактов</label><input id="typeCount" class="input" type="number" min="1" max="60" value="4"></div>
+      <div class="field"><label>Нумерация</label>
+        <select id="typeNumMode" class="input">
+          <option value="num" selected>Цифры (1, 2, 3…)</option>
+          <option value="upper">Буквы (A, B, C…)</option>
+          <option value="lower">Буквы (a, b, c…)</option>
+        </select>
+      </div>
+    </div>
+    <label>Названия контактов — по одному в строке (без номеров)</label>
+    <textarea id="typePins" class="textarea" rows="6" spellcheck="false" placeholder="12+&#10;GND&#10;CAN-H"></textarea>
+
+    <label>Фото разъёма</label>
+    <div class="photo-row">
+      <button class="btn ghost" id="typePhotoBtn">Загрузить фото</button>
+      <button class="btn ghost" id="typePhotoClear" hidden>Убрать</button>
+      <input type="file" id="typePhoto" accept="image/*" hidden>
+    </div>
+    <img id="typePhotoPrev" class="photo-prev" alt="" hidden>
+
+    <div class="row2" style="margin-top:10px">
+      <div class="field"><label>Рядов</label><input id="typeRows" class="input" type="number" min="1" max="10" value="1"></div>
+      <div class="field"><label>Контактов в ряду</label><input id="typeCols" class="input" type="number" min="1" max="20" value="4"></div>
+    </div>
+    <div class="pinout-head"><span>2D-распиновка</span><button class="btn ghost" id="typeFlip">Вид: спереди</button></div>
+    <div class="pinout-preview" id="typePinout"></div>
+
+    <div class="modal-actions">
+      <button class="btn ghost" id="typeCancel">Отмена</button>
+      <button class="btn primary" id="typeCreate">Создать</button>
+    </div>
+  </div>
+</div>
+
+<div id="projectsModal" class="modal pm-modal" hidden>
+  <div class="modal-card pm-card-wrap">
+    <div class="pm-head">
+      <div>
+        <h3>Проекты</h3>
+        <p class="modal-sub">Сохранённые проекты хранятся внутри приложения. Нажмите на карточку, чтобы открыть проект.</p>
+      </div>
+      <button class="icon-btn pm-close" id="pmClose" title="Закрыть">×</button>
+    </div>
+    <div class="pm-top">
+      <div class="pm-new">
+        <input id="pmNewTitle" class="input" placeholder="Название нового проекта" maxlength="80" spellcheck="false">
+        <button class="btn primary" id="pmCreate">+ Создать проект</button>
+      </div>
+      <div class="pm-tools">
+        <input id="pmSearch" class="input pm-search" placeholder="Поиск по названию, автомобилю, дате…" spellcheck="false">
+        <button class="btn ghost" id="pmSaveCurrent" title="Сохранить текущий проект в список">Сохранить текущий</button>
+        <button class="btn ghost" id="pmImport" title="Открыть файл .swproj и добавить в список">Импорт .swproj</button>
+        <button class="btn ghost" id="pmExport" title="Сохранить текущий проект в файл .swproj">Экспорт .swproj</button>
+      </div>
+    </div>
+    <div id="pmStatusLine" class="pm-status-line"></div>
+    <div id="pmGrid" class="pm-grid"></div>
+    <div class="pm-foot">
+      <span id="pmCount" class="pm-count"></span>
+      <span class="pm-hint">Превью обновляется при сохранении проекта</span>
+    </div>
+  </div>
+</div>
+
+<div id="quickAddModal" class="modal qa-modal" hidden>
+  <div class="modal-card qa-card">
+    <div class="qa-head">
+      <div>
+        <h3>Добавить на схему</h3>
+        <p class="modal-sub">Наконечники, концы проводов и соединения. Выберите элемент — он появится в выбранной точке канвы.</p>
+      </div>
+      <button class="icon-btn qa-close" id="qaClose" title="Закрыть">×</button>
+    </div>
+    <div id="qaGrid" class="qa-groups"></div>
+    <div class="qa-foot">
+      <span id="qaPos" class="qa-pos"></span>
+      <span class="qa-hint">Esc или клик вне окна — закрыть</span>
+    </div>
+  </div>
+</div>
+
+<div id="breakPickModal" class="modal bp-modal" hidden>
+  <div class="modal-card bp-card">
+    <div class="bp-head">
+      <div>
+        <h3>Продолжить провод от границы</h3>
+        <p class="modal-sub">Свободные провода, подошедшие к границе листа на другой странице. Выберите провод, чтобы создать ответный выход — буква перехода будет той же.</p>
+      </div>
+      <button class="icon-btn bp-close" id="bpClose" title="Закрыть">×</button>
+    </div>
+    <div id="bpList" class="bp-list"></div>
+    <div class="bp-foot">
+      <span class="bp-hint">Esc или клик вне окна — закрыть</span>
+      <span id="bpCount" class="bp-count"></span>
+    </div>
+  </div>
+</div>
+
+<div id="accountModal" class="modal ac-modal" hidden>
+  <div class="modal-card ac-card">
+    <div class="ac-head">
+      <div>
+        <h3 id="acTitle">Учётная запись</h3>
+        <p class="modal-sub" id="acSub">Войдите или создайте локальную учётную запись SportWire</p>
+      </div>
+      <button class="icon-btn ac-close" id="acClose" title="Закрыть">×</button>
+    </div>
+
+    <div id="acGuest">
+      <div class="ac-tabs" role="tablist" aria-label="Вход и регистрация">
+        <button class="ac-tab active" type="button" data-ac-tab="login">Вход</button>
+        <button class="ac-tab" type="button" data-ac-tab="register">Регистрация</button>
+      </div>
+
+      <form id="acLoginForm" class="ac-form" autocomplete="off" novalidate>
+        <div class="field"><label for="acLoginId">Логин или e-mail</label><input id="acLoginId" class="input" type="text" maxlength="80" placeholder="Например, ivan или ivan@mail.ru" spellcheck="false"></div>
+        <div class="field"><label for="acLoginPass">Пароль</label><input id="acLoginPass" class="input" type="password" maxlength="80" placeholder="Пароль"></div>
+        <div id="acLoginMsg" class="ac-msg" hidden></div>
+        <button class="btn primary wide ac-submit" type="submit">Войти</button>
+        <p class="ac-hint">Учётная запись и вход работают локально на этом компьютере, без подключения к серверу.</p>
+      </form>
+
+      <form id="acRegForm" class="ac-form" autocomplete="off" novalidate hidden>
+        <div class="field"><label for="acRegName">Имя</label><input id="acRegName" class="input" type="text" maxlength="40" placeholder="Например, Иван Иванов"></div>
+        <div class="field"><label for="acRegLogin">Логин</label><input id="acRegLogin" class="input" type="text" maxlength="32" placeholder="3–32 символа: буквы, цифры, . _ -" spellcheck="false"></div>
+        <div class="field"><label for="acRegEmail">E-mail <span class="ac-optional">(необязательно)</span></label><input id="acRegEmail" class="input" type="email" maxlength="80" placeholder="name@example.com" spellcheck="false"></div>
+        <div class="row2">
+          <div class="field"><label for="acRegPass">Пароль</label><input id="acRegPass" class="input" type="password" maxlength="80" placeholder="Минимум 6 символов"></div>
+          <div class="field"><label for="acRegPass2">Повторите пароль</label><input id="acRegPass2" class="input" type="password" maxlength="80" placeholder="Ещё раз"></div>
+        </div>
+        <div id="acRegMsg" class="ac-msg" hidden></div>
+        <button class="btn primary wide ac-submit" type="submit">Создать учётную запись</button>
+        <p class="ac-hint">Данные хранятся только на этом компьютере; пароль сохраняется в виде хеша.</p>
+      </form>
+    </div>
+
+    <div id="acProfile" hidden>
+      <div class="ac-profile-head">
+        <div class="ac-avatar" id="acAvatar">?</div>
+        <div class="ac-profile-info">
+          <div class="ac-name" id="acName"></div>
+          <div class="ac-subline" id="acLogin"></div>
+        </div>
+      </div>
+      <div class="ac-stats" id="acStats"></div>
+      <div class="field"><label for="acProfileName">Имя в проектах и на печати</label><input id="acProfileName" class="input" type="text" maxlength="40"></div>
+      <div id="acProfileMsg" class="ac-msg" hidden></div>
+      <div class="row2 ac-actions-row">
+        <button class="btn primary" id="acSaveName" type="button">Сохранить имя</button>
+        <button class="btn ghost" id="acLogout" type="button">Выйти</button>
+      </div>
+      <div class="ac-danger">
+        <button class="btn danger wide" id="acDelete" type="button">Удалить учётную запись</button>
+        <p class="ac-hint">Удаление записи не удаляет сохранённые проекты. Восстановить забытый пароль невозможно.</p>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div id="braidModal" class="modal bm-modal" hidden>
+  <div class="modal-card bm-card">
+    <div class="bm-head">
+      <div>
+        <h3>Расчёт длин проводов · концентричное плетение</h3>
+        <p class="modal-sub">Провода укладываются концентрическими слоями и свиваются с шагом. Длина жилы на слое радиуса R: L = Lос · √(1 + (2πR / шаг)²) · (1 + запас).</p>
+      </div>
+      <button class="icon-btn bm-close" id="bmClose" title="Закрыть">×</button>
+    </div>
+    <div class="bm-controls">
+      <label class="chk-row"><input type="checkbox" id="bmEnabled"><span><b>Учитывать плетение</b><i>в длинах проводов и спецификации</i></span></label>
+      <label class="chk-row"><input type="checkbox" id="bmShow"><span><b>Показать на канве</b><i>цветные жилы на жгутах</i></span></label>
+      <label class="chk-row"><input type="checkbox" id="bmAlternate"><span><b>Чередовать слои</b><i>направление S/Z</i></span></label>
+      <div class="field bm-pitch-field"><label>Шаг плетения, мм/виток</label><input id="bmPitch" class="input" type="number" min="5" max="500" step="5" value="50"></div>
+    </div>
+    <div id="bmResults" class="bm-results"></div>
+    <div class="bm-foot">
+      <span class="bm-hint">Расчёт автоматически учитывается в длине проводов, стоимости, спецификации и CSV.</span>
+      <button class="btn primary" id="bmDone">Готово</button>
+    </div>
+  </div>
+</div>
+
+<div id="settingsModal" class="modal st-modal" hidden>
+  <div class="modal-card st-card">
+    <div class="st-head">
+      <div>
+        <h3>Настройки приложения</h3>
+        <p class="modal-sub">Общие параметры SportWire Studio. Они хранятся локально на этом компьютере.</p>
+      </div>
+      <button class="icon-btn st-close" id="stClose" title="Закрыть">×</button>
+    </div>
+    <div class="st-body">
+      <div class="st-section">
+        <div class="st-section-title">Канва и отображение</div>
+        <label class="chk-row"><input type="checkbox" id="stShowGrid"><span><b>Показывать сетку</b><i>Точечная сетка и линии на канве</i></span></label>
+        <label class="chk-row"><input type="checkbox" id="stShowWirePaths"><span><b>Показывать пути проводов</b><i>Назначение проводов в таблицах контактов</i></span></label>
+      </div>
+      <div class="st-section">
+        <div class="st-section-title">Новые провода по умолчанию</div>
+        <div class="st-fields">
+          <div class="field"><label for="stWireGauge">Сечение</label><select id="stWireGauge" class="input"></select></div>
+          <div class="field"><label for="stWireColor">Цвет</label><select id="stWireColor" class="input"></select></div>
+          <div class="field"><label for="stWireStripe">Полоса</label><select id="stWireStripe" class="input"></select></div>
+        </div>
+        <p class="st-hint">Применяется к новым проводам и синхронизируется с текущим проводом в панели «Провода».</p>
+      </div>
+      <div class="st-section">
+        <div class="st-section-title">Сохранение</div>
+        <label class="chk-row"><input type="checkbox" id="stAutosave"><span><b>Автосохранение</b><i>Автоматически сохранять текущий черновик проекта</i></span></label>
+      </div>
+    </div>
+    <div class="st-foot">
+      <button class="btn ghost st-reset" id="stReset" type="button">Сбросить настройки</button>
+      <div class="st-foot-actions">
+        <button class="btn primary" id="stDone" type="button">Готово</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div id="printSheet" aria-hidden="true"></div>
+<input type="file" id="bgInput" accept="image/*" hidden>
+<div id="toasts" class="toasts"></div>
+<div id="ghost" class="ghost" hidden></div>
+
+<div id="compMenu" class="ctx-menu" hidden></div>
+  <input type="file" id="compPhoto" accept="image/*" hidden>
+  <button id="btnPrincipalAutoWire" class="btn-principal-autowire" title="Автоматически подключить все недостающие провода между компонентами на этом листе. Уже проложенные связи остаются без изменений.">
+    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M4 7h6a4 4 0 0 1 4 4v2a4 4 0 0 0 4 4h2"/>
+      <path d="M7 4 4 7l3 3"/><path d="M17 14l3 3-3 3"/>
+    </svg>
+    <span>Автоподключение проводов</span>
+  </button>
+  <button id="btnPaths" class="btn-paths" title="Показать/скрыть пути проводов">
+    <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+      <path d="M2 8c4 0 6 6 10 6s8-4 12 1"/><circle cx="5" cy="19" r="1.6" fill="currentColor" stroke="none"/>
+      <path d="M19 13.5l3 3-3 3"/>
+    </svg>
+  </button>
+  <script src="js/lib.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
