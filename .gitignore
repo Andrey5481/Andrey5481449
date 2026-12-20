@@ -1,0 +1,27 @@
+# build output
+dist/
+bin/
+obj/
+.wv2sdk/
+wv2/
+site.zip
+*.webm
+
+# IDE / OS
+.vs/
+*.user
+*.suo
+Thumbs.db
+.DS_Store
+
+# temp / logs
+.tmp-*
+*.log
+
+# proprietary reference materials and demo media (not part of the source repo)
+docs/te-drawings/
+docs/*.pdf
+video-preview/
+
+# local user data (never commit)
+*.local
