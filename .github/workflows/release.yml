@@ -1,0 +1,55 @@
+name: Release SportWire Studio
+
+# Сборка настольного приложения по тегу vX.Y.Z и прикрепление SportWire.exe к релизу.
+# Версия в app/js/app.js (APP_VERSION) обязана совпадать с тегом — workflow это проверяет.
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Check APP_VERSION matches tag
+        shell: pwsh
+        run: |
+          $js = [System.IO.File]::ReadAllText("app/js/app.js", [System.Text.Encoding]::UTF8)
+          $m = [regex]::Match($js, "APP_VERSION\s*=\s*'([0-9][0-9A-Za-z.\-+]*)'")
+          if (-not $m.Success) { throw "APP_VERSION not found in app/js/app.js" }
+          $ver = $m.Groups[1].Value
+          $tag = "${{ github.ref_name }}"
+          Write-Output "APP_VERSION = $ver; tag = $tag"
+          if ("v$ver" -ne $tag) { throw "Tag $tag does not match APP_VERSION $ver. Bump APP_VERSION or fix the tag." }
+
+      - name: Download WebView2 SDK (NuGet package)
+        shell: pwsh
+        run: |
+          $pkg = Join-Path $env:TEMP 'wv2.zip'
+          $url = 'https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/1.0.4402.50/microsoft.web.webview2.1.0.4402.50.nupkg'
+          Invoke-WebRequest -Uri $url -OutFile $pkg
+          Expand-Archive -Path $pkg -DestinationPath (Join-Path $PWD '.wv2sdk') -Force
+          if (-not (Test-Path '.wv2sdk\lib\net462\Microsoft.Web.WebView2.Core.dll')) { throw 'WebView2 SDK layout unexpected' }
+
+      - name: Build SportWire.exe
+        shell: pwsh
+        run: |
+          $sdk = (Resolve-Path '.wv2sdk').Path
+          .\build.ps1 -Wv2Sdk $sdk
+          $vi = (Get-Item 'dist\SportWire.exe').VersionInfo
+          Write-Output "Built: FileVersion=$($vi.FileVersion) ProductVersion=$($vi.ProductVersion) Size=$((Get-Item 'dist\SportWire.exe').Length)"
+
+      - name: Attach SportWire.exe to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/SportWire.exe
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          overwrite_files: true

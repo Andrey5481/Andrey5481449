@@ -6,6 +6,41 @@
 
 > **📤 Пошаговая инструкция по загрузке на GitHub → [`UPLOAD-GUIDE.md`](UPLOAD-GUIDE.md)** — как создать репозиторий, загрузить файлы, включить GitHub Pages и выложить `SportWire.exe` в Releases.
 
+## Версия
+
+**Версия в приложении на GitHub всегда совпадает с тегом релиза, в котором она загружена.** В рабочем (локальном) приложении номер версии меняется только по команде владельца проекта.
+
+- Текущий релиз на GitHub — **`v1.2.0`**: версия в приложении (статус-бар `v1.2.0`, настройки, заголовок окна), `SportWire.exe` (`ProductVersion 1.2.0`) и веб-версия совпадают с тегом.
+- Предыдущий релиз — **`v1.0.0`** (первый публичный, код без отображения версии).
+- Номер задаётся в одном месте — константа `APP_VERSION` в `app/js/app.js`:
+  - статус-бар внизу окна (`v1.2.0`);
+  - окно **Настройки приложения** («SportWire Studio · версия 1.2.0»);
+  - заголовок окна («SportWire Studio v1.2.0 — схемы электропроводок»);
+  - свойства exe (`FileVersion 1.2.0.0`, `ProductVersion 1.2.0`) — выставляются `build.ps1`;
+  - `window.SW.version` в веб-версии.
+
+**Порядок выпуска релиза:** по команде «версия X.Y.Z» изменить `APP_VERSION` → пересобрать `build.ps1` → сделать резервную копию `E:\Приложения\SportWier Studio\vX.Y.Z` → по команде «опубликуй» отправить код и создать релиз с тегом **`vX.Y.Z`**, прикрепив к нему `SportWire.exe` с той же версией. Тег релиза и `APP_VERSION` обязаны совпадать. История изменений — в [`CHANGELOG.md`](CHANGELOG.md).
+
+### Автоматическая сборка по тегу (GitHub Actions)
+
+Workflow [`.github/workflows/release.yml`](.github/workflows/release.yml) запускается при push тега `v*`: проверяет, что тег совпадает с `APP_VERSION`, скачивает WebView2 SDK, собирает `dist\SportWire.exe` через `build.ps1` и прикрепляет его к релизу. Если версия не совпадает с тегом — сборка падает с ошибкой.
+
+### Скрипты разработчика
+
+```powershell
+# синхронизировать app -> site и (если указан) экспорт/репозиторий
+.\sync.ps1 -RepoRoot "C:\...\SportWire-github"
+
+# сборка
+.\build.ps1 -Wv2Sdk "C:\path\to\wv2"
+
+# резервная копия E:\Приложения\SportWier Studio\v<версия> (exe + архив + version-info.txt)
+.\backup.ps1 -RepoRoot "C:\...\SportWire-github"
+
+# тесты материалов жгутов (Node.js, без зависимостей)
+node tests\harness-materials.test.js
+```
+
 ## Веб-версия и GitHub Pages
 
 В репозитории статическая веб-версия продублирована в двух местах, чтобы её можно было включить при любой настройке GitHub Pages:
@@ -90,6 +125,11 @@ docs/                веб-версия для GitHub Pages (источник /
 site/                статическая копия интерфейса (совместимость)
 src/                 C#-хост WinForms + WebView2, иконка и манифест
 build.ps1            сборка dist\SportWire.exe (portable-поиск WebView2 SDK)
+sync.ps1             синхронизация app -> site / корень / docs / app / site репозитория
+backup.ps1           резервная копия E:\Приложения\SportWier Studio\v<версия>
+tests/               Node.js-тесты (harness-materials.test.js)
+.github/workflows/   release.yml — сборка exe по тегу v* и прикрепление к релизу
+CHANGELOG.md         история изменений по версиям
 UPLOAD-GUIDE.md      пошаговая инструкция по загрузке на GitHub и включению Pages
 docs/screenshots/    скриншоты для README
 ```

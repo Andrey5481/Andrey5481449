@@ -1,4 +1,4 @@
-param([string]$Wv2Sdk = $env:WEBVIEW2_SDK)
+﻿param([string]$Wv2Sdk = $env:WEBVIEW2_SDK)
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
 $csc = "C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
@@ -32,6 +32,29 @@ if (-not $sdk) {
 Write-Output "WebView2 SDK: $sdk"
 $dist = Join-Path $root "dist"
 New-Item -ItemType Directory -Force -Path $dist | Out-Null
+
+# Версия приложения берётся из константы APP_VERSION в app\js\app.js — она же должна совпадать с тегом релиза на GitHub.
+$appVersion = "0.0.0"
+$appJsPath = Join-Path $root "app\js\app.js"
+if (Test-Path -LiteralPath $appJsPath) {
+  $jsHead = [System.IO.File]::ReadAllText($appJsPath, [System.Text.Encoding]::UTF8)
+  $vm = [regex]::Match($jsHead, "APP_VERSION\s*=\s*'([0-9][0-9A-Za-z.\-+]*)'")
+  if ($vm.Success) { $appVersion = $vm.Groups[1].Value }
+}
+$verParts = @($appVersion -split '[.\-+]' | Where-Object { $_ -match '^\d+$' } | Select-Object -First 4)
+while ($verParts.Count -lt 4) { $verParts += '0' }
+$asmVersion = (($verParts | ForEach-Object { [int]$_ }) -join '.')
+$verFile = Join-Path $dist "AssemblyVersion.g.cs"
+$verCode = @"
+using System.Reflection;
+[assembly: AssemblyTitle("SportWire Studio")]
+[assembly: AssemblyProduct("SportWire Studio")]
+[assembly: AssemblyVersion("$asmVersion")]
+[assembly: AssemblyFileVersion("$asmVersion")]
+[assembly: AssemblyInformationalVersion("$appVersion")]
+"@
+[System.IO.File]::WriteAllText($verFile, $verCode, (New-Object System.Text.UTF8Encoding($false)))
+Write-Output "App version: v$appVersion (assembly $asmVersion)"
 
 $iconPath = Join-Path $root "src\app.ico"
 if (-not (Test-Path $iconPath)) {
@@ -112,8 +135,10 @@ $args = @(
   "/resource:$core,wv2core",
   "/resource:$forms,wv2forms",
   "/resource:$loader,wv2loader",
-  "$root\src\Program.cs"
+  "$root\src\Program.cs",
+  "$verFile"
 )
 & $csc $args
 if ($LASTEXITCODE -ne 0) { throw "Ошибка компиляции: $LASTEXITCODE" }
+Remove-Item -LiteralPath $verFile -Force -ErrorAction SilentlyContinue
 Get-Item "$dist\SportWire.exe" | Select-Object FullName, Length, LastWriteTime | Format-List

@@ -68,7 +68,8 @@ namespace SportWire
 
         public AppForm()
         {
-            Text = "SportWire Studio — схемы электропроводок";
+            string ver = AppVersion();
+            Text = "SportWire Studio" + (ver != "" ? " v" + ver : "") + " — схемы электропроводок";
             StartPosition = FormStartPosition.CenterScreen;
             ClientSize = new Size(1480, 940);
             MinimumSize = new Size(1120, 720);
@@ -83,6 +84,19 @@ namespace SportWire
             Load += AppForm_Load;
             Shown += AppForm_Shown;
             FormClosing += AppForm_Closing;
+        }
+
+        /* Версия берётся из константы APP_VERSION в app.js — тот же номер, что и тег релиза на GitHub. */
+        private static string AppVersion()
+        {
+            try
+            {
+                string js = Encoding.UTF8.GetString(Program.ReadRes("app.js"));
+                var m = System.Text.RegularExpressions.Regex.Match(js, @"APP_VERSION\s*=\s*'([0-9][0-9A-Za-z.\-+]*)'");
+                if (m.Success) return m.Groups[1].Value;
+            }
+            catch { }
+            return "";
         }
 
         private void TrySetIcon()

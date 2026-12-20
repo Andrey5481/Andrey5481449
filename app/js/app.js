@@ -3,6 +3,10 @@
 (function () {
   'use strict';
 
+  /* Версия приложения. Должна совпадать с тегом релиза на GitHub (vX.Y.Z).
+     Это единственный источник версии: build.ps1 и заголовок окна читают её отсюда. */
+  var APP_VERSION = '1.2.0';
+
   var SVGNS = 'http://www.w3.org/2000/svg';
   var KEY = 'sportwire.autosave.v1';
   var PROJECTS_KEY = 'sportwire.projects.v1';
@@ -1223,6 +1227,8 @@ function wireBends(w) {
     'corr-slit': { kind: 'slit', base: '#4c5864', edge: '#94a7ba', rib: 'rgba(8,12,18,.58)', ridge: 'rgba(215,230,245,.22)' },
     'cobra': { kind: 'cobra', base: '#1f2a35', edge: '#7f93a8', band: '#4a5d70', hi: 'rgba(170,195,220,.22)' }
   };
+  var HMAT_SHORT = { 'hs-21': 'Термоусадка', 'hs-31-glue': 'Термоусадка 3:1', 'hs-41-glue': 'Термоусадка 4:1', 'corr-pvc': 'Гофра ПВХ', 'corr-pp': 'Гофра ПП', 'corr-pa': 'Гофра ПА', 'corr-slit': 'Гофра с разр.', 'cobra': 'Кобра' };
+  function hMatShortName(mat) { return mat ? (HMAT_SHORT[mat.id] || mat.name) : ''; }
   function hMatStyleFor(mat) { return mat ? (HMAT_STYLE[mat.id] || null) : null; }
   function hApplyBundleMat(refId, matId) {
     if (!project.harness || !refId) return false;
@@ -4050,8 +4056,9 @@ function wireBends(w) {
       return { x: points[lo].x + (points[hi].x - points[lo].x) * f, y: points[lo].y + (points[hi].y - points[lo].y) * f, nx: nA.x + (nB.x - nA.x) * f, ny: nA.y + (nB.y - nA.y) * f };
     };
     var out = '';
-    if (sel && !inPrint) out += '<path d="' + d + '" fill="none" stroke="#ffb866" stroke-width="' + round1(wid + 5) + '" stroke-linejoin="round" opacity=".8"/>';
-    out += '<path d="' + d + '" fill="' + st.base + '" stroke="' + (inPrint ? '#1a2026' : (sel ? '#ffb866' : st.edge)) + '" stroke-width="' + (sel ? 1.7 : 1.15) + '" stroke-linejoin="round"/>';
+    /* подсветка выделения — отдельным слоем, чтобы переключать классом .selected без перерисовки */
+    if (!inPrint) out += '<path class="h-mat-halo" d="' + d + '" fill="none" stroke="#ffb866" stroke-width="' + round1(wid + 5) + '" stroke-linejoin="round"/>';
+    out += '<path class="h-mat-body" d="' + d + '" fill="' + st.base + '" stroke="' + (inPrint ? '#1a2026' : st.edge) + '" stroke-width="1.15" stroke-linejoin="round"/>';
     out += '<defs><clipPath id="' + clipId + '"><path d="' + d + '"/></clipPath></defs>';
     out += '<g clip-path="url(#' + clipId + ')">';
     var s0, p;
@@ -4107,9 +4114,11 @@ function wireBends(w) {
       var mdef = hMatById(st.seg && st.seg.mat);
       var mst = (!cfg.show && mdef) ? hMatStyleFor(mdef) : null;
       if (mst) {
-        var mclip = 'hmat-' + String(st.id).replace(/[^A-Za-z0-9_-]/g, '_');
+        var mclip = (inPrint ? 'hmatp-' : 'hmat-') + String(st.id).replace(/[^A-Za-z0-9_-]/g, '_');
+        /* толщина жгута с материалом та же, что у жгута с плетением, — при переключении вида жгут не «прыгает» */
+        var mwid = st.count ? Math.max(8, Math.min(22, 6 + Math.sqrt(st.count) * 2.6)) : 3.5;
         var ms = '<g data-hseg="' + st.id + '" class="h-mat-group' + (sel ? ' selected' : '') + '" data-hmat="' + esc(mdef.id) + '">';
-        ms += hMatTubeSvg([{ x: a.x, y: a.y }, { x: b.x, y: b.y }], wid, mst, sel, mclip, inPrint);
+        ms += hMatTubeSvg([{ x: a.x, y: a.y }, { x: b.x, y: b.y }], mwid, mst, sel, mclip, inPrint);
         ms += '<line class="h-hit" x1="' + a.x + '" y1="' + a.y + '" x2="' + b.x + '" y2="' + b.y + '"/>';
         ms += badge;
         ms += '</g>';
@@ -4240,7 +4249,8 @@ function wireBends(w) {
       var lwid = st.count ? Math.min(16, 5 + st.count * 1.1) : 3.5;
       var loff = Math.max(14, lwid / 2 + 11);
       var lx = lpx + lnx * loff, ly = lpy + lny * loff;
-      var ltext = fmtN(st.length, 2) + ' м';
+      var lbMat = hMatById(st.mat);
+      var ltext = fmtN(st.length, 2) + ' м' + (lbMat ? ' · ' + hMatShortName(lbMat) : '');
       var lbw = Math.max(32, Math.round(ltext.length * 4.6 + 12));
       var lsel = !!state.sel[st.id];
       return '<g class="h-len-label' + (lsel ? ' selected' : '') + '" data-hlen="' + st.id + '" title="Двойной клик — изменить длину жгута" transform="translate(' + round1(lx) + ',' + round1(ly) + ')">' +
@@ -5023,6 +5033,8 @@ function wireBends(w) {
     }
     $('#statZoom').textContent = Math.round(state.zoom * 100) + '%';
     $('#zoomVal').textContent = Math.round(state.zoom * 100) + '%';
+    var sver = document.getElementById('statVersion');
+    if (sver) sver.textContent = 'v' + APP_VERSION;
     var ind = $('#statSave');
     if (appSettings && appSettings.autosave === false) {
       ind.textContent = projectDirty ? 'Автосохранение выключено · есть изменения' : 'Автосохранение выключено';
@@ -5968,6 +5980,8 @@ if (state.wireDraft) { state.wireDraft = null; renderOverlay(); return; }
       state.harnessClickCandidate = null;
       layerWires().querySelectorAll('[data-hseg]').forEach(function (g) {
         var isSel = !!state.sel[g.getAttribute('data-hseg')];
+        /* жгут с материалом сам является группой .h-mat-group: подсветка управляется классом на ней */
+        if (g.classList && g.classList.contains('h-mat-group')) g.classList.toggle('selected', isSel);
         var parts = g.querySelectorAll('.h-seg, .h-braid-bg, .h-braid-outline, .h-braid-cbg, .h-braid-cfill');
         for (var k = 0; k < parts.length; k++) parts[k].classList.toggle('selected', isSel);
       });
@@ -9722,23 +9736,30 @@ if (startBendDraft(w, wpt)) renderAll();
     if (o.kind === 'cobra') return hmIlloCobra(o);
     return hmIlloSvg('');
   }
+  /* Уникальные логические жгуты среди выделенных участков (мультивыбор через Shift). */
+  function selectedHarnessBundles() {
+    var keys = Object.keys(state.sel || {});
+    var out = [], seen = {};
+    if (!keys.length) return out;
+    var hs = harnessStats();
+    keys.forEach(function (k) {
+      var b = hs.bundleBySeg[k];
+      if (b && !seen[b.id]) { seen[b.id] = true; out.push(b); }
+    });
+    return out;
+  }
   function hmAssignMaterial(matId) {
     var mat = hMatById(matId);
     if (!mat) return;
-    var hs = harnessStats();
-    var keys = Object.keys(state.sel || {});
-    var target = null;
-    if (keys.length === 1 && hs.bundleBySeg[keys[0]]) target = keys[0];
-    else if (keys.length > 1) {
-      var b0 = hs.bundleBySeg[keys[0]];
-      if (b0 && keys.every(function (k) { return hs.bundleBySeg[k] === b0; })) target = keys[0];
-    }
-    if (!target) { toast('Сначала выберите жгут на канве (вкладка «Жгуты») — затем нажмите «Назначить»'); return; }
+    var targets = selectedHarnessBundles();
+    if (!targets.length) { toast('Сначала выберите жгут на канве (вкладка «Жгуты»; несколько — Shift+клик) — затем нажмите «Назначить»'); return; }
     pushHistory();
-    hApplyBundleMat(target, mat.id);
+    targets.forEach(function (b) { hApplyBundleMat(b.id, mat.id); });
     projectDirty = true; scheduleAutosave();
     renderAll();
-    toast('Материал «' + mat.name + '» назначен жгуту', 'ok');
+    toast(targets.length > 1
+      ? ('Материал «' + mat.name + '» назначен выбранным жгутам (' + targets.length + ')')
+      : ('Материал «' + mat.name + '» назначен жгуту'), 'ok');
   }
   function renderHarnessMaterials() {
     var list = $('#hmList');
@@ -9760,15 +9781,15 @@ if (startBendDraft(w, wpt)) renderAll();
     var html = '';
     items.forEach(function (it) {
       var open = state.harnessMatOpen === it.id;
-      html += '<div class="hm-card' + (open ? ' open' : '') + '" role="button" tabindex="0" aria-expanded="' + (open ? 'true' : 'false') + '" data-hm-id="' + esc(it.id) + '">' +
-        '<div class="hm-card-top"><div class="hm-prev">' + hmIllustration(it) + '</div>' +
+      html += '<div class="hm-card' + (open ? ' open' : '') + '" data-hm-id="' + esc(it.id) + '">' +
+        '<div class="hm-card-top" role="button" tabindex="0" aria-expanded="' + (open ? 'true' : 'false') + '" data-hm-head="' + esc(it.id) + '"><div class="hm-prev">' + hmIllustration(it) + '</div>' +
         '<div class="hm-main"><div class="hm-name">' + esc(it.name) + '</div><div class="hm-sub">' + esc(it.sub) + '</div>' +
         '<div class="hm-badges">' + (it.chips || []).map(function (c) { return '<span class="hm-chip">' + esc(c) + '</span>'; }).join('') + '</div></div></div>';
       if (open) {
         html += '<div class="hm-details">' +
           (it.specs || []).map(function (sp) { return '<div class="hm-kv"><span>' + esc(sp[0]) + '</span><b>' + esc(sp[1]) + '</b></div>'; }).join('') +
           '<div class="hm-use">' + esc(it.use || '') + '</div>' +
-          '<button class="btn ghost wide hm-assign" type="button" data-hm-assign="' + esc(it.id) + '" title="Назначить материал выбранному на канве жгуту">Назначить выбранному жгуту</button>' +
+          '<button class="btn ghost wide hm-assign" type="button" data-hm-assign="' + esc(it.id) + '" title="Назначить материал выбранным на канве жгутам (несколько — Shift+клик)">Назначить выбранным жгутам</button>' +
           '</div>';
       }
       html += '</div>';
@@ -9790,18 +9811,20 @@ if (startBendDraft(w, wpt)) renderAll();
       list.addEventListener('click', function (e) {
         var asg = e.target.closest ? e.target.closest('[data-hm-assign]') : null;
         if (asg) { hmAssignMaterial(asg.getAttribute('data-hm-assign')); return; }
-        var card = e.target.closest ? e.target.closest('.hm-card') : null;
-        if (!card) return;
-        var id = card.getAttribute('data-hm-id');
+        /* сворачиваем/раскрываем только по шапке карточки: клики по описанию и характеристикам не должны её закрывать */
+        var head = e.target.closest ? e.target.closest('.hm-card-top') : null;
+        if (!head) return;
+        var id = head.getAttribute('data-hm-head');
         state.harnessMatOpen = state.harnessMatOpen === id ? null : id;
         renderHarnessMaterials();
       });
       list.addEventListener('keydown', function (e) {
         if (e.key !== 'Enter' && e.key !== ' ') return;
-        var card = e.target.closest ? e.target.closest('.hm-card') : null;
-        if (!card) return;
+        if (e.target.closest && e.target.closest('button')) return; /* Enter/Space на кнопке «Назначить» — обычный клик */
+        var head = e.target.closest ? e.target.closest('.hm-card-top') : null;
+        if (!head) return;
         e.preventDefault();
-        var id = card.getAttribute('data-hm-id');
+        var id = head.getAttribute('data-hm-head');
         state.harnessMatOpen = state.harnessMatOpen === id ? null : id;
         renderHarnessMaterials();
       });
@@ -11095,6 +11118,10 @@ function renderInspector() {
       var bSel = harnessStats().bundleBySeg[keys[0]];
       if (bSel && keys.every(function (k) { return bSel.segIds.indexOf(k) >= 0; })) { renderBundleInspector(el, keys[0]); return; }
     }
+    if (keys.length > 1 && keys.every(function (k) { return k.indexOf('hs') === 0; })) {
+      var selBundles = selectedHarnessBundles();
+      if (selBundles.length > 1) { renderMultiBundleInspector(el, selBundles); return; }
+    }
     if (keys.length === 1) {
       var id = keys[0];
       if (id.indexOf('hs') === 0) { renderBundleInspector(el, id); return; }
@@ -11102,6 +11129,38 @@ function renderInspector() {
       if (compById(id)) { renderHarnessCompInspector(el, id); return; }
     }
     renderHarnessSettings(el);
+  }
+  /* Мультивыбор жгутов (Shift+клик): общий материал для всех выбранных жгутов. */
+  function renderMultiBundleInspector(el, bundles) {
+    var shared = null, same = true;
+    bundles.forEach(function (b) {
+      var m = b.mat || '';
+      if (shared === null) shared = m;
+      else if (shared !== m) same = false;
+    });
+    var totalLen = 0, totalW = 0;
+    bundles.forEach(function (b) { totalLen += b.length || 0; totalW += b.count || 0; });
+    var opts = '';
+    if (!same) opts += '<option value="__mixed__" disabled selected>— разный материал —</option>';
+    opts += '<option value=""' + (same && !shared ? ' selected' : '') + '>— без материала —</option>';
+    HARNESS_MATERIALS.forEach(function (m) {
+      opts += '<option value="' + esc(m.id) + '"' + (same && shared === m.id ? ' selected' : '') + '>' + esc(m.name) + '</option>';
+    });
+    var rows = bundles.map(function (b) {
+      var mat = hMatById(b.mat);
+      var ends = hBundleEnds(b);
+      return '<div class="braid-wire"><div class="braid-wire-h"><span class="pn">Жгут ' + bundleIndex(b.id) + '</span><span class="braid-wire-len">' + fmtN(b.length, 2) + ' м</span></div>' +
+        '<div class="braid-wire-sub">' + esc(hBundleEndLabel(b, ends.a)) + ' → ' + esc(hBundleEndLabel(b, ends.b)) + ' · материал: ' + (mat ? esc(mat.name) : '—') + '</div></div>';
+    }).join('');
+    el.innerHTML =
+      section('Выбрано жгутов: ' + bundles.length,
+        kv('Жгутов', bundles.length) +
+        kv('Длина по оси', fmtN(totalLen, 2) + ' м') +
+        kv('Проводов', totalW) +
+        '<div class="field" style="margin-top:8px"><label>Материал для выбранных жгутов</label>' +
+        '<select class="select" data-multi-bundle-mat="1">' + opts + '</select></div>' +
+        '<div class="pal-hint" style="margin-top:4px">Материал назначается сразу всем выбранным жгутам (включая их изломы) и виден на канве, когда в разделе «Плетение» выключено «Показывать плетение на жгутах».</div>') +
+      section('Выбранные жгуты', rows);
   }
   function braidSummaryRowsHtml(bd) {
     var pct = bd.totalAxialM > 0 ? (bd.totalBraidM / bd.totalAxialM - 1) * 100 : 0;
@@ -11436,7 +11495,7 @@ function renderInspector() {
     var ins = $('#inspector');
     ins.addEventListener('focusin', function (e) {
       var t = e.target;
-      if ((t.hasAttribute('data-prop') || t.hasAttribute('data-pin-name') || t.hasAttribute('data-braid') || t.hasAttribute('data-seg-len') || t.hasAttribute('data-seg-mat') || t.hasAttribute('data-point-name')) && !t.dataset.session) { t.dataset.session = '1'; pushHistory(); }
+      if ((t.hasAttribute('data-prop') || t.hasAttribute('data-pin-name') || t.hasAttribute('data-braid') || t.hasAttribute('data-seg-len') || t.hasAttribute('data-seg-mat') || t.hasAttribute('data-multi-bundle-mat') || t.hasAttribute('data-point-name')) && !t.dataset.session) { t.dataset.session = '1'; pushHistory(); }
     });
     ins.addEventListener('input', function (e) {
       var camAttr = e.target.getAttribute && e.target.getAttribute('data-d3cam');
@@ -11552,6 +11611,17 @@ function renderInspector() {
           break;
         }
       }
+      return;
+    }
+    var multiMatId = t.dataset && t.dataset.multiBundleMat;
+    if (multiMatId) {
+      var mvMat = String(t.value || '');
+      if (mvMat === '__mixed__') return;
+      var mbList = selectedHarnessBundles();
+      if (!mbList.length) return;
+      mbList.forEach(function (b) { hApplyBundleMat(b.id, mvMat); });
+      projectDirty = true; scheduleAutosave();
+      renderAll();
       return;
     }
     var segMatId = t.dataset && t.dataset.segMat;
@@ -11739,11 +11809,24 @@ function renderInspector() {
     var hTotal = 0;
     hs.list.forEach(function (st) { hTotal += st.length; });
     var bundleRows = hs.list.map(function (st, i) {
-      return '<tr><td>Ж' + (i + 1) + '</td><td>' + esc(hBundleEndLabel(st, hBundleEnds(st).a)) + ' → ' + esc(hBundleEndLabel(st, hBundleEnds(st).b)) + '</td><td class="num">' + fmtN(st.length, 2) + '</td><td>' + st.count + '</td><td>' + (st.tube ? 'Ø' + st.tube : '—') + '</td></tr>';
+      var bm = hMatById(st.mat);
+      return '<tr><td>Ж' + (i + 1) + '</td><td>' + esc(hBundleEndLabel(st, hBundleEnds(st).a)) + ' → ' + esc(hBundleEndLabel(st, hBundleEnds(st).b)) + '</td><td class="num">' + fmtN(st.length, 2) + '</td><td>' + st.count + '</td><td>' + (st.tube ? 'Ø' + st.tube : '—') + '</td><td>' + (bm ? '<b>' + esc(bm.name) + '</b>' : '—') + '</td></tr>';
+    }).join('');
+    /* сводка по материалам жгутов: сколько метров каждого материала */
+    var matAgg = {}, matOrder = [];
+    hs.list.forEach(function (st) {
+      var key = st.mat || '';
+      if (!matAgg[key]) { matAgg[key] = { len: 0, n: 0 }; matOrder.push(key); }
+      matAgg[key].len += st.length || 0; matAgg[key].n++;
+    });
+    var matRows = matOrder.map(function (key) {
+      var bm = key ? hMatById(key) : null;
+      return '<div class="kv"><span class="k">' + (bm ? esc(bm.name) : 'Без материала') + '</span><span class="v">' + fmtN(matAgg[key].len, 2) + ' м · жгутов: ' + matAgg[key].n + '</span></div>';
     }).join('');
     var harnessSection = hs.list.length ? section('Жгуты',
-      '<table class="spec-table"><tr><th>№</th><th>Участок</th><th class="num">м</th><th>Пров.</th><th>Труба</th></tr>' + bundleRows + '</table>' +
-      '<div class="kv" style="margin-top:6px"><span class="k">Всего жгутов</span><span class="v">' + fmtN(hTotal, 2) + ' м</span></div>') : '';
+      '<table class="spec-table"><tr><th>№</th><th>Участок</th><th class="num">м</th><th>Пров.</th><th>Труба</th><th>Материал</th></tr>' + bundleRows + '</table>' +
+      '<div class="kv" style="margin-top:6px"><span class="k">Всего жгутов</span><span class="v">' + fmtN(hTotal, 2) + ' м</span></div>' +
+      (matRows ? '<div style="margin-top:8px;font-size:10.5px;color:var(--dim)"><b>Материалы жгутов</b></div>' + matRows : '')) : '';
 
     el.innerHTML =
       section('Сводка',
@@ -11777,6 +11860,28 @@ function renderInspector() {
     rows.push([]);
     rows.push(['Итого', '', '', '', '', '', sum.meters.toFixed(2), '', sum.cost.toFixed(2)]);
     rows.push(['С учётом мин. заказа', '', '', '', '', '', '', '', sum.purchase.toFixed(2)]);
+    /* жгуты и их материалы */
+    var hsCsv = harnessStats();
+    if (hsCsv.list.length) {
+      rows.push([]);
+      rows.push(['Жгуты']);
+      rows.push(['№', 'От', 'До', 'Длина, м', 'Проводов', 'Труба, мм', 'Материал']);
+      var matAgg = {}, matOrder = [];
+      hsCsv.list.forEach(function (st, i) {
+        var bm = hMatById(st.mat);
+        var ends = hBundleEnds(st);
+        rows.push(['Ж' + (i + 1), hBundleEndLabel(st, ends.a), hBundleEndLabel(st, ends.b), (st.length || 0).toFixed(2), st.count, st.tube || '', bm ? bm.name : '']);
+        var key = st.mat || '';
+        if (!matAgg[key]) { matAgg[key] = { len: 0, n: 0 }; matOrder.push(key); }
+        matAgg[key].len += st.length || 0; matAgg[key].n++;
+      });
+      var hTot = 0; hsCsv.list.forEach(function (st) { hTot += st.length || 0; });
+      rows.push(['Итого жгутов', '', '', hTot.toFixed(2), '', '', '']);
+      rows.push([]);
+      rows.push(['Материалы жгутов']);
+      rows.push(['Материал', 'Длина, м', 'Жгутов']);
+      matOrder.forEach(function (key) { var bm = key ? hMatById(key) : null; rows.push([bm ? bm.name : 'Без материала', matAgg[key].len.toFixed(2), matAgg[key].n]); });
+    }
     var csv = rows.map(function (r) { return r.map(function (c) { return '"' + String(c).replace(/"/g, '""') + '"'; }).join(';'); }).join('\r\n');
     saveFile(projName() + '_спецификация.csv', '\uFEFF' + csv, 2);
   }
@@ -12214,6 +12319,10 @@ function renderInspector() {
     if ((el = document.getElementById('stWireStripe'))) el.value = s;
     var rb = document.getElementById('stReset');
     if (rb) { delete rb.dataset.armed; rb.textContent = 'Сбросить настройки'; }
+    var sv = document.getElementById('stVersion');
+    if (sv) sv.textContent = 'SportWire Studio · версия ' + APP_VERSION;
+    var svb = document.getElementById('statVersion');
+    if (svb) svb.textContent = 'v' + APP_VERSION;
   }
   function openSettingsModal() {
     var dlg = document.getElementById('settingsModal');
@@ -12921,11 +13030,20 @@ function renderInspector() {
 
     var rows = stats.list.map(function (st, i) {
       var endsP = hBundleEnds(st);
-      return 'Ж' + (i + 1) + ' · ' + hBundleEndLabel(st, endsP.a) + ' → ' + hBundleEndLabel(st, endsP.b) + ' — ' + fmtN(st.length, 2) + ' м · ' + st.count + ' пров. · ' + (st.tube ? 'Ø' + st.tube + ' мм' : '—');
+      var bmP = hMatById(st.mat);
+      return 'Ж' + (i + 1) + ' · ' + hBundleEndLabel(st, endsP.a) + ' → ' + hBundleEndLabel(st, endsP.b) + ' — ' + fmtN(st.length, 2) + ' м · ' + st.count + ' пров. · ' + (st.tube ? 'Ø' + st.tube + ' мм' : '—') + (bmP ? ' · материал: ' + bmP.name : '');
     });
     var total = 0;
     stats.list.forEach(function (st) { total += st.length; });
-    var extraH = rows.length ? 34 + (rows.length + 2) * 13 : 0;
+    /* сводка по материалам жгутов для печати/PDF */
+    var pMatAgg = {}, pMatOrder = [];
+    stats.list.forEach(function (st) {
+      var key = st.mat || '';
+      if (pMatAgg[key] === undefined) { pMatAgg[key] = 0; pMatOrder.push(key); }
+      pMatAgg[key] += st.length || 0;
+    });
+    var pMatNote = pMatOrder.map(function (key) { var bm = key ? hMatById(key) : null; return (bm ? bm.name : 'Без материала') + ' — ' + fmtN(pMatAgg[key], 2) + ' м'; }).join('  ·  ');
+    var extraH = rows.length ? 34 + (rows.length + 2) * 13 + (pMatNote ? 13 : 0) : 0;
     var H2 = H + extraH;
     var tableEl = '';
     if (rows.length) {
@@ -12936,6 +13054,7 @@ function renderInspector() {
       });
       tableEl += '<text x="' + (bb.x + pad) + '" y="' + (sy + 17 + rows.length * 13) + '" style="font-family:Segoe UI,Inter,system-ui,sans-serif;font-size:9.5px;font-weight:700;fill:#1a1f26">Итого жгутов: ' + fmtN(total, 2) + ' м · узлов ' + project.components.length + '</text>';
       tableEl += '<text x="' + (bb.x + pad) + '" y="' + (sy + 31 + rows.length * 13) + '" style="font-family:Segoe UI,Inter,system-ui,sans-serif;font-size:8px;fill:#5a6570">Масштаб ' + (project.scale == null ? 5 : project.scale) + ' мм/px · запас на провод ' + (project.margin == null ? 15 : project.margin) + '%' + (bdPrint.enabled ? ' · концентричное плетение, шаг ' + fmtN(bdPrint.pitch, 0) + ' мм/виток' : '') + '</text>';
+      if (pMatNote) tableEl += '<text x="' + (bb.x + pad) + '" y="' + (sy + 44 + rows.length * 13) + '" style="font-family:Segoe UI,Inter,system-ui,sans-serif;font-size:9.5px;font-weight:600;fill:#1a1f26">Материалы жгутов: ' + esc(pMatNote) + '</text>';
     }
 
     return '<svg class="print-svg h-print" xmlns="http://www.w3.org/2000/svg" width="' + W + '" height="' + H2 + '" viewBox="' + x0 + ' ' + y0 + ' ' + W + ' ' + H2 + '">' +
@@ -12954,8 +13073,13 @@ function renderInspector() {
     if (state.viewMode === 'principal' && project.name) base += ' — ' + String(project.name).replace(/[\\/:*?"<>|]+/g, '_');
     return base + (ext || '');
   }
+  /* Есть ли что экспортировать: на листе жгутов достаточно жгутов/сегментов, даже если компонентов нет. */
+  function hasExportContent() {
+    if (state.viewMode === 'harness') return harnessStats().list.length > 0 || hSegments().length > 0;
+    return project.components.length > 0 || project.wires.length > 0;
+  }
   function exportPng() {
-    if (!project.components.length) { toast('Схема пуста', 'err'); return; }
+    if (!hasExportContent()) { toast('Нет данных для экспорта', 'err'); return; }
     var svg = buildCurrentSVG();
     var blob = new Blob([svg], { type: 'image/svg+xml;charset=utf-8' });
     var url = URL.createObjectURL(blob);
@@ -12981,7 +13105,7 @@ function renderInspector() {
     img.src = url;
   }
   function exportPdf() {
-    if (!project.components.length) { toast('Схема пуста', 'err'); return; }
+    if (!hasExportContent()) { toast('Нет данных для экспорта', 'err'); return; }
     if (!HOST.available) { printDoc(); return; }
     var sheet = $('#printSheet');
     sheet.innerHTML = buildCurrentSVG();
@@ -12990,7 +13114,7 @@ function renderInspector() {
     }).catch(function (e) { if (e.message !== 'Отменено') toast(e.message, 'err'); });
   }
   function printDoc() {
-    if (!project.components.length) { toast('Схема пуста', 'err'); return; }
+    if (!hasExportContent()) { toast('Нет данных для экспорта', 'err'); return; }
     var sheet = $('#printSheet');
     sheet.innerHTML = buildCurrentSVG();
     if (HOST.available) {
@@ -15447,6 +15571,7 @@ var cmh = e.target.closest ? e.target.closest('[data-cm-h]') : null;
 
   /* ===================== init ===================== */
   window.SW = {
+    version: APP_VERSION,
     get project() { return project; },
     state: state,
     addComponent: addComponent,

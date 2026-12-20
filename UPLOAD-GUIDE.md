@@ -171,7 +171,7 @@ GitHub Pages показывает **веб‑версию**. Чтобы скач
 
    Результат — `dist\SportWire.exe`. Готовый `SportWire.exe` лежит в папке `dist` проекта (в архив репозитория он не входит, чтобы не смешивать исходники и бинарники).
 2. В репозитории справа нажмите **Releases → Create a new release** (или [github.com/…/releases/new](https://github.com)).
-3. **Tag version:** `v1.0.0`, **Release title:** `SportWire Studio 1.0.0`.
+3. **Tag version:** `v1.2.0` (должен совпадать с `APP_VERSION` в `app/js/app.js`), **Release title:** `SportWire Studio 1.2.0`.
 4. В блоке **Attach binaries** перетащите `SportWire.exe`.
 5. **Publish release**.
 6. Пользователи скачивают exe со страницы **Releases**.

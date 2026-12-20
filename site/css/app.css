@@ -366,10 +366,11 @@ body.mode-harness .side.left > #palette { display: none !important; }
 .hm-tab:hover { color: var(--txt); border-color: var(--line-2); }
 .hm-tab.active { color: var(--accent-2); border-color: rgba(255,122,26,.5); background: var(--accent-soft); }
 .hm-list { flex: 1 1 auto; overflow-y: auto; padding: 2px 6px 10px; display: flex; flex-direction: column; gap: 5px; }
-.hm-card { border: 1px solid var(--line); border-radius: 8px; background: var(--panel-2); padding: 5px; cursor: pointer; transition: border-color .12s, background .12s; }
+.hm-card { border: 1px solid var(--line); border-radius: 8px; background: var(--panel-2); padding: 5px; transition: border-color .12s, background .12s; }
 .hm-card:hover { border-color: rgba(255,122,26,.42); background: #17212b; }
 .hm-card.open { border-color: rgba(255,122,26,.55); background: #141e28; }
-.hm-card:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.hm-card-top[role="button"] { cursor: pointer; border-radius: 6px; }
+.hm-card-top[role="button"]:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .hm-card-top { display: flex; align-items: center; gap: 6px; }
 .hm-prev { flex: 0 0 52px; width: 52px; height: 40px; border-radius: 6px; border: 1px solid rgba(255,255,255,.06); background: radial-gradient(120% 130% at 50% 0%, #1b2a39 0%, #090f16 78%); display: flex; align-items: center; justify-content: center; overflow: hidden; padding: 2px; }
 .hm-prev svg { width: 100%; height: 100%; display: block; overflow: visible; }
@@ -387,6 +388,10 @@ body.mode-harness .side.left > #palette { display: none !important; }
 .hm-foot { flex: 0 0 auto; border-top: 1px solid var(--line); padding: 6px 8px 8px; font-size: 8.8px; line-height: 1.38; color: var(--dim); }
 .hm-assign { margin-top: 6px; height: 25px; font-size: 9.5px; }
 .h-mat-group { cursor: pointer; }
+.h-mat-halo { opacity: 0; pointer-events: none; transition: opacity .1s; }
+.h-mat-group.selected .h-mat-halo { opacity: .8; }
+.h-mat-group.selected .h-mat-body { stroke: #ffb866; stroke-width: 1.7; }
+.h-mat-group .h-hit { pointer-events: all; }
 
 /* ---------- Принципиальная схема: лист А4, блоки, связи ---------- */
 .p-sheet, .p-pinout-zone { pointer-events: none; }
@@ -783,6 +788,8 @@ body.mode-principal .btn-principal-autowire { display: inline-flex; bottom: calc
 .dot-sep { width: 3px; height: 3px; border-radius: 50%; background: #33414f; }
 .save-ind.unsaved { color: var(--warn); }
 .save-ind.saved { color: var(--dim); }
+.ver-chip { color: #8ea0b6; font-weight: 600; letter-spacing: .02em; }
+.st-version { font-size: 10.5px; color: var(--dim); margin-left: 6px; white-space: nowrap; }
 
 /* ---------- Scrollbars ---------- */
 .scroll::-webkit-scrollbar { width: 9px; height: 9px; }
