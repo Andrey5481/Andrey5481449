@@ -142,15 +142,22 @@ namespace SportWire
         private void WriteRes(string res, string path)
         {
             byte[] data = Program.ReadRes(res);
-            if (File.Exists(path))
+            try
             {
-                try
+                if (File.Exists(path))
                 {
+                    /* Сравниваем содержимое целиком, а не только длину: правки того же размера
+                       (например, смена номера версии 1.1.0 -> 1.2.0) иначе не попадали бы в UI. */
                     byte[] old = File.ReadAllBytes(path);
-                    if (old.Length == data.Length) return;
+                    if (old.Length == data.Length)
+                    {
+                        bool same = true;
+                        for (int i = 0; i < old.Length; i++) { if (old[i] != data[i]) { same = false; break; } }
+                        if (same) return;
+                    }
                 }
-                catch { }
             }
+            catch { }
             File.WriteAllBytes(path, data);
         }
 
