@@ -1207,6 +1207,50 @@ function wireBends(w) {
     }
     return true;
   }
+  /* ---------- материал жгута: назначение на весь логический жгут (включая изломы) ---------- */
+  function hMatById(id) {
+    if (!id) return null;
+    for (var i = 0; i < HARNESS_MATERIALS.length; i++) if (HARNESS_MATERIALS[i].id === id) return HARNESS_MATERIALS[i];
+    return null;
+  }
+  var HMAT_STYLE = {
+    'hs-21': { kind: 'shrink', base: '#2c3742', edge: '#70859a', hi: 'rgba(190,215,240,.22)' },
+    'hs-31-glue': { kind: 'shrink', base: '#27313b', edge: '#6a7e92', hi: 'rgba(190,215,240,.18)', glue: true },
+    'hs-41-glue': { kind: 'shrink', base: '#232d37', edge: '#63778b', hi: 'rgba(190,215,240,.16)', glue: true },
+    'corr-pvc': { kind: 'corr', base: '#5c6978', edge: '#a3b3c4', rib: 'rgba(8,12,18,.58)', ridge: 'rgba(215,230,245,.24)' },
+    'corr-pp': { kind: 'corr', base: '#40596c', edge: '#8fa8bd', rib: 'rgba(6,12,16,.58)', ridge: 'rgba(200,225,245,.24)' },
+    'corr-pa': { kind: 'corr', base: '#33414f', edge: '#8ea1b3', rib: 'rgba(4,8,12,.62)', ridge: 'rgba(200,220,240,.20)' },
+    'corr-slit': { kind: 'slit', base: '#4c5864', edge: '#94a7ba', rib: 'rgba(8,12,18,.58)', ridge: 'rgba(215,230,245,.22)' },
+    'cobra': { kind: 'cobra', base: '#1f2a35', edge: '#7f93a8', band: '#4a5d70', hi: 'rgba(170,195,220,.22)' }
+  };
+  function hMatStyleFor(mat) { return mat ? (HMAT_STYLE[mat.id] || null) : null; }
+  function hApplyBundleMat(refId, matId) {
+    if (!project.harness || !refId) return false;
+    var lay = hBundleLayout(hSegments());
+    var g = lay.ofSeg[refId];
+    if (!g) return false;
+    var segsAll = project.harness.segments || [];
+    var def = matId ? hMatById(matId) : null;
+    g.segIds.forEach(function (sid) {
+      for (var i = 0; i < segsAll.length; i++) if (segsAll[i].id === sid) {
+        if (def) segsAll[i].mat = def.id; else delete segsAll[i].mat;
+        break;
+      }
+    });
+    return true;
+  }
+  function hSegmentMat(segId) {
+    var segs = (project.harness && project.harness.segments) || [];
+    for (var i = 0; i < segs.length; i++) if (segs[i].id === segId) return hMatById(segs[i].mat);
+    return null;
+  }
+  function hMatOptionsHtml(cur) {
+    var s = '<option value="">— без материала —</option>';
+    HARNESS_MATERIALS.forEach(function (m) {
+      s += '<option value="' + esc(m.id) + '"' + (m.id === cur ? ' selected' : '') + '>' + esc(m.name) + '</option>';
+    });
+    return s;
+  }
   function harnessStats() {
     var segs = hSegments(), map = {}, routed = 0;
     var plan = project.scale == null ? 5 : project.scale;
@@ -1251,9 +1295,11 @@ function wireBends(w) {
       });
       var area = 0;
       wires.forEach(function (w) { var d = wireOuterMm(w); area += Math.PI * Math.pow(d / 2, 2); });
+      var mat = '';
+      members.forEach(function (m) { if (!mat && m.seg && m.seg.mat) mat = m.seg.mat; });
       return {
         id: g.id, seg: g.rep, segIds: g.segIds.slice(), ordered: g.ordered, poly: g.poly,
-        endA: g.endA, endB: g.endB, members: members, wires: wires,
+        endA: g.endA, endB: g.endB, members: members, wires: wires, mat: mat,
         count: wires.length, area: area, tube: area > 0 ? tubeFor(area) : 0,
         length: manSum > 0 ? manSum : geoSum, lengthAuto: geoSum, lengthManual: manSum > 0,
         bendCount: Math.max(0, g.segIds.length - 1)
@@ -1364,7 +1410,7 @@ function wireBends(w) {
       parts.push(c.id + '@' + p.x + ',' + p.y);
     });
     (h.nodes || []).forEach(function (n) { parts.push(n.id + '@' + n.x + ',' + n.y); });
-    (h.segments || []).forEach(function (s) { parts.push(s.id + ':' + s.a + '>' + s.b + (s.lenM ? '@' + s.lenM : '')); });
+    (h.segments || []).forEach(function (s) { parts.push(s.id + ':' + s.a + '>' + s.b + (s.lenM ? '@' + s.lenM : '') + (s.mat ? '#' + s.mat : '')); });
     (project.wires || []).forEach(function (w) { parts.push(w.id + ':' + (w.a && w.a.c) + '>' + (w.b && w.b.c) + ':' + w.gauge); });
     return parts.join('|');
   }
@@ -3970,6 +4016,79 @@ function wireBends(w) {
     }
     return d;
   }
+  /* Визуализация материала жгута на канве: труба с текстурой (термоусадка / гофра / «Кобра»). */
+  function hMatTubeSvg(points, wid, st, sel, clipId, inPrint) {
+    var n = points.length;
+    if (n < 2 || !st) return '';
+    var hw = wid / 2, cum = [0], i;
+    for (i = 1; i < n; i++) cum.push(cum[i - 1] + Math.sqrt(Math.pow(points[i].x - points[i - 1].x, 2) + Math.pow(points[i].y - points[i - 1].y, 2)));
+    var L = cum[n - 1];
+    if (L < 0.5) return '';
+    var tan = function (i0) {
+      var p0 = points[Math.max(0, i0 - 1)], p1 = points[Math.min(n - 1, i0 + 1)];
+      var dx = p1.x - p0.x, dy = p1.y - p0.y, l = Math.sqrt(dx * dx + dy * dy) || 1;
+      return { x: dx / l, y: dy / l };
+    };
+    var nrm = function (i0) { var t = tan(i0); return { x: -t.y, y: t.x }; };
+    /* контур трубы с закруглёнными торцами */
+    var d = '';
+    for (i = 0; i < n; i++) { var nn = nrm(i); d += (i ? ' L' : 'M') + round1(points[i].x + nn.x * hw) + ' ' + round1(points[i].y + nn.y * hw); }
+    var tE = tan(n - 1), nE = nrm(n - 1);
+    for (i = 1; i <= 7; i++) { var a = Math.PI * i / 8; d += ' L' + round1(points[n - 1].x + nE.x * Math.cos(a) * hw + tE.x * Math.sin(a) * hw) + ' ' + round1(points[n - 1].y + nE.y * Math.cos(a) * hw + tE.y * Math.sin(a) * hw); }
+    for (i = n - 1; i >= 0; i--) { var nn2 = nrm(i); d += ' L' + round1(points[i].x - nn2.x * hw) + ' ' + round1(points[i].y - nn2.y * hw); }
+    var tS = tan(0), nS = nrm(0);
+    for (i = 1; i <= 7; i++) { var a2 = Math.PI * (1 - i / 8); d += ' L' + round1(points[0].x + nS.x * Math.cos(a2) * hw - tS.x * Math.sin(a2) * hw) + ' ' + round1(points[0].y + nS.y * Math.cos(a2) * hw - tS.y * Math.sin(a2) * hw); }
+    d += ' Z';
+    /* точка и нормаль на расстоянии s от начала */
+    var ptAt = function (s) {
+      if (s <= 0) { var n0 = nrm(0); return { x: points[0].x, y: points[0].y, nx: n0.x, ny: n0.y }; }
+      if (s >= L) { var n1 = nrm(n - 1); return { x: points[n - 1].x, y: points[n - 1].y, nx: n1.x, ny: n1.y }; }
+      var lo = 0, hi = n - 1;
+      while (hi - lo > 1) { var mid = (lo + hi) >> 1; if (cum[mid] <= s) lo = mid; else hi = mid; }
+      var f = (s - cum[lo]) / Math.max(1e-6, cum[hi] - cum[lo]);
+      var nA = nrm(lo), nB = nrm(hi);
+      return { x: points[lo].x + (points[hi].x - points[lo].x) * f, y: points[lo].y + (points[hi].y - points[lo].y) * f, nx: nA.x + (nB.x - nA.x) * f, ny: nA.y + (nB.y - nA.y) * f };
+    };
+    var out = '';
+    if (sel && !inPrint) out += '<path d="' + d + '" fill="none" stroke="#ffb866" stroke-width="' + round1(wid + 5) + '" stroke-linejoin="round" opacity=".8"/>';
+    out += '<path d="' + d + '" fill="' + st.base + '" stroke="' + (inPrint ? '#1a2026' : (sel ? '#ffb866' : st.edge)) + '" stroke-width="' + (sel ? 1.7 : 1.15) + '" stroke-linejoin="round"/>';
+    out += '<defs><clipPath id="' + clipId + '"><path d="' + d + '"/></clipPath></defs>';
+    out += '<g clip-path="url(#' + clipId + ')">';
+    var s0, p;
+    if (st.kind === 'shrink') {
+      var hl = '';
+      for (i = 0; i < n; i++) { var nh = nrm(i); hl += (i ? ' L' : 'M') + round1(points[i].x - nh.x * hw * 0.38) + ' ' + round1(points[i].y - nh.y * hw * 0.38); }
+      out += '<path d="' + hl + '" fill="none" stroke="' + st.hi + '" stroke-width="' + round1(Math.max(1.2, wid * 0.2)) + '" stroke-linecap="round"/>';
+      if (st.glue) {
+        var gl = '';
+        for (i = 0; i < n; i++) gl += (i ? ' L' : 'M') + round1(points[i].x) + ' ' + round1(points[i].y);
+        out += '<path d="' + gl + '" fill="none" stroke="#d99b38" stroke-width="' + round1(Math.max(1.1, wid * 0.14)) + '" opacity=".72" stroke-linecap="round"/>';
+      }
+    } else if (st.kind === 'corr' || st.kind === 'slit') {
+      var step = Math.max(4.6, wid * 0.44);
+      for (s0 = step * 0.5; s0 < L; s0 += step) {
+        p = ptAt(s0);
+        out += '<line x1="' + round1(p.x + p.nx * (hw - 0.6)) + '" y1="' + round1(p.y + p.ny * (hw - 0.6)) + '" x2="' + round1(p.x - p.nx * (hw - 0.6)) + '" y2="' + round1(p.y - p.ny * (hw - 0.6)) + '" stroke="' + st.rib + '" stroke-width="' + round1(Math.max(1.1, wid * 0.14)) + '"/>';
+        p = ptAt(s0 + step * 0.5);
+        out += '<line x1="' + round1(p.x + p.nx * (hw - 0.6)) + '" y1="' + round1(p.y + p.ny * (hw - 0.6)) + '" x2="' + round1(p.x - p.nx * (hw - 0.6)) + '" y2="' + round1(p.y - p.ny * (hw - 0.6)) + '" stroke="' + st.ridge + '" stroke-width="' + round1(Math.max(1, wid * 0.12)) + '"/>';
+      }
+      if (st.kind === 'slit') {
+        var sl = '';
+        for (i = 0; i < n; i++) sl += (i ? ' L' : 'M') + round1(points[i].x) + ' ' + round1(points[i].y);
+        out += '<path d="' + sl + '" fill="none" stroke="#ffb066" stroke-width="' + round1(Math.max(1, wid * 0.12)) + '" stroke-dasharray="5 4" opacity=".6"/>';
+      }
+    } else if (st.kind === 'cobra') {
+      var step2 = Math.max(4.4, wid * 0.46), lead = Math.max(7, wid * 1.15), bi = 0;
+      for (s0 = -lead; s0 < L + step2; s0 += step2) {
+        var sA = Math.max(0, Math.min(L, s0)), sB = Math.max(0, Math.min(L, s0 + lead));
+        var pa = ptAt(sA), pb = ptAt(sB);
+        out += '<path d="M' + round1(pa.x + pa.nx * (hw - 0.7)) + ' ' + round1(pa.y + pa.ny * (hw - 0.7)) + ' L' + round1(pb.x - pb.nx * (hw - 0.7)) + ' ' + round1(pb.y - pb.ny * (hw - 0.7)) + '" stroke="' + ((bi % 2 === 0) ? st.band : '#2a3847') + '" stroke-width="' + round1(Math.max(2.2, step2 * 0.58)) + '" stroke-linecap="butt"/>';
+        bi++;
+      }
+    }
+    out += '</g>';
+    return out;
+  }
   function hSegSVG(st, inPrint, braidData, knotHide) {
     if (!inPrint && state.hBendDraft && state.hBendDraft.segId === st.id) return '';
     if (!inPrint && knotHide && knotHide[st.id]) return '';
@@ -3985,6 +4104,17 @@ function wireBends(w) {
     var badge = '';
     if (!useBraid) {
       var wid = st.count ? Math.min(16, 5 + st.count * 1.1) : 3.5;
+      var mdef = hMatById(st.seg && st.seg.mat);
+      var mst = (!cfg.show && mdef) ? hMatStyleFor(mdef) : null;
+      if (mst) {
+        var mclip = 'hmat-' + String(st.id).replace(/[^A-Za-z0-9_-]/g, '_');
+        var ms = '<g data-hseg="' + st.id + '" class="h-mat-group' + (sel ? ' selected' : '') + '" data-hmat="' + esc(mdef.id) + '">';
+        ms += hMatTubeSvg([{ x: a.x, y: a.y }, { x: b.x, y: b.y }], wid, mst, sel, mclip, inPrint);
+        ms += '<line class="h-hit" x1="' + a.x + '" y1="' + a.y + '" x2="' + b.x + '" y2="' + b.y + '"/>';
+        ms += badge;
+        ms += '</g>';
+        return ms;
+      }
       var cls = 'h-seg' + (sel ? ' selected' : '') + (st.count ? ' hot' : '');
       var dash = st.count ? '' : ' stroke-dasharray="6 6"';
       var s = '<g data-hseg="' + st.id + '">';
@@ -4058,6 +4188,15 @@ function wireBends(w) {
       var useBraid = !!(cfg.show && k.count > 1 && item && item.pack.entries.length > 1);
       if (!useBraid) {
         var wid = k.count ? Math.min(16, 5 + k.count * 1.1) : 3.5;
+        var kmat = hSegmentMat(k.seg1) || hSegmentMat(k.seg2);
+        var kmst = (!cfg.show && kmat) ? hMatStyleFor(kmat) : null;
+        if (kmst) {
+          var kclip = 'hmat-' + String(k.seg1).replace(/[^A-Za-z0-9_-]/g, '_');
+          var ksm = knotCurveSamples(k);
+          return '<g data-hseg="' + k.seg1 + '" class="h-mat-group' + (selC ? ' selected' : '') + '" data-hmat="' + esc(kmat.id) + '">' +
+            hMatTubeSvg(ksm.pts, wid, kmst, selC, kclip, false) +
+            '<path class="h-hit" d="' + d + '" fill="none"/></g>';
+        }
         var cls = 'h-seg h-knot-curve' + (selC ? ' selected' : '') + (k.count ? ' hot' : '');
         var dash = k.count ? '' : ' stroke-dasharray="6 6"';
         return '<g data-hseg="' + k.seg1 + '"><path class="' + cls + '" d="' + d + '" stroke-width="' + wid + '"' + dash + '/><path class="h-hit" d="' + d + '" fill="none"/></g>';
@@ -5742,6 +5881,7 @@ if (state.wireDraft) { state.wireDraft = null; renderOverlay(); return; }
     if (typeof seg.ta === 'number') s1.ta = seg.ta;
     var s2 = { id: uid('hs'), a: butt.id, b: seg.b };
     if (typeof seg.tb === 'number') s2.tb = seg.tb;
+    if (seg.mat) { s1.mat = seg.mat; s2.mat = seg.mat; }
     segs.push(s1);
     segs.push(s2);
     if (fromId && fromId !== butt.id && fromId !== seg.a && fromId !== seg.b) {
@@ -6424,6 +6564,7 @@ if (startBendDraft(w, wpt)) renderAll();
     /* точка излома не создаёт новый жгут: ручная длина и позиция подписи остаются у жгута */
     if (typeof seg.lenM === 'number') s1H.lenM = seg.lenM;
     if (typeof seg.lblT === 'number') { s1H.lblT = seg.lblT; s2H.lblT = seg.lblT; }
+    if (seg.mat) { s1H.mat = seg.mat; s2H.mat = seg.mat; }
     project.harness.segments.push(s1H, s2H);
     harnessAutoOrient(null, false);
     state.sel = {};
@@ -9436,19 +9577,6 @@ if (startBendDraft(w, wpt)) renderAll();
       illo: { kind: 'shrink', ratio: '2:1', color: '#171b20' }
     },
     {
-      id: 'hs-21-color', cat: 'shrink', name: 'Термоусадка цветная 2:1', sub: 'Для маркировки цепей',
-      chips: ['3–25 мм', '6 цветов', 'маркировка'],
-      tags: ['термоусадка', 'цветная', 'маркировка', 'красная', 'синяя', 'жёлто-зелёная', '2:1'],
-      specs: [
-        ['Диаметры до усадки', '3 / 4 / 6 / 8 / 10 / 12 / 16 / 20 / 25 мм'],
-        ['Цвета', 'чёрная, красная, синяя, жёлтая, зелёная, жёлто-зелёная'],
-        ['Температура', '−40…+105 °C'],
-        ['Материал', 'полиолефин, самозатухающий']
-      ],
-      use: 'Цветовая маркировка цепей питания, массы и сигнальных проводов.',
-      illo: { kind: 'shrink', ratio: '2:1', color: '#1b1c1f', bands: ['#c62828', '#1e88e5', '#2e9e5b', '#f2c94c'] }
-    },
-    {
       id: 'hs-31-glue', cat: 'shrink', name: 'Термоусадка с клеем 3:1', sub: 'Герметизация соединений',
       chips: ['4,8–25,4 мм', 'IP67', 'клеевой слой'],
       tags: ['термоусадка', 'клеевая', '3:1', 'герметичная', 'ip67', 'клей', 'влагозащита'],
@@ -9527,122 +9655,19 @@ if (startBendDraft(w, wpt)) renderAll();
       illo: { kind: 'corr', color: '#4a5560', slit: true }
     },
     {
-      id: 'crimp-ring-ins', cat: 'crimp', name: 'Наконечник кольцевой НКИ', sub: 'Изолированный, ПВХ',
-      chips: ['0,5–6 мм²', 'M3–M10', 'DIN 46237'],
-      tags: ['клемма', 'наконечник', 'кольцевой', 'нки', 'изолированный', 'обжим', 'din 46237'],
+      id: 'cobra', cat: 'wrap', name: 'Кобра', sub: 'Спиральная обмотка жгута, полиэтилен',
+      chips: ['Ø 4–30 мм', '−30…+80 °C', 'съёмная'],
+      tags: ['кобра', 'спиральная обмотка', 'спираль', 'обмотка', 'жгут', 'защита', 'полиэтилен', 'пвх'],
       specs: [
-        ['Сечение провода', '0,5–1,5 / 1,5–2,5 / 2,5–4 / 4–6 мм²'],
-        ['Резьба', 'M3 / M4 / M5 / M6 / M8 / M10'],
-        ['Материал', 'медь лужёная, изоляция ПВХ'],
-        ['Стандарт', 'DIN 46237']
+        ['Диаметры жгута', '4–8 / 6–12 / 8–16 / 12–24 / 16–30 мм'],
+        ['Материал', 'полиэтилен (ПВХ), чёрный / прозрачный'],
+        ['Температура', '−30…+80 °C'],
+        ['Монтаж', 'навивка спиралью поверх жгута, снимается без разъёма']
       ],
-      use: 'Подключение проводов к болтовым клеммам, массе, реле и блокам предохранителей.',
-      illo: { kind: 'ring', insColor: '#1f5fa8' }
+      use: 'Быстрая защита и стяжка жгута «коброй»: спиральная лента навивается поверх пучка проводов, держит форму и защищает от истирания.',
+      illo: { kind: 'cobra', color: '#2b3642' }
     },
-    {
-      id: 'crimp-fork-ins', cat: 'crimp', name: 'Наконечник вилочный НВИ', sub: 'Изолированный, ПВХ',
-      chips: ['0,5–6 мм²', 'M3–M8', 'вилочный'],
-      tags: ['клемма', 'наконечник', 'вилочный', 'нви', 'изолированный', 'обжим'],
-      specs: [
-        ['Сечение провода', '0,5–1,5 / 1,5–2,5 / 2,5–4 / 4–6 мм²'],
-        ['Резьба', 'M3 / M4 / M5 / M6 / M8'],
-        ['Материал', 'медь лужёная, изоляция ПВХ'],
-        ['Форма', 'вилочный, открытый зев']
-      ],
-      use: 'Винтовые соединения реле, щитков и клеммников — удобно устанавливать без полного откручивания винта.',
-      illo: { kind: 'fork', insColor: '#c62828' }
-    },
-    {
-      id: 'crimp-pin-ins', cat: 'crimp', name: 'Наконечник штыревой НШИ', sub: 'Изолированный, штырь',
-      chips: ['0,5–6 мм²', '1,9 / 2,8 мм', 'ПВХ'],
-      tags: ['клемма', 'наконечник', 'штыревой', 'нши', 'штифт', 'изолированный', 'обжим'],
-      specs: [
-        ['Сечение провода', '0,5–1,5 / 1,5–2,5 / 2,5–4 / 4–6 мм²'],
-        ['Штырь', '1,9 мм или 2,8 мм'],
-        ['Материал', 'медь лужёная, изоляция ПВХ'],
-        ['Форма', 'штырь с фиксацией в клеммнике']
-      ],
-      use: 'Клеммники, колодки реле и разъёмные соединения, где нужен быстрый монтаж штыря.',
-      illo: { kind: 'pin', insColor: '#2e7d32' }
-    },
-    {
-      id: 'crimp-ferrule', cat: 'crimp', name: 'Наконечник трубчатый НТ', sub: 'Втулочный наконечник (феррула)',
-      chips: ['0,5–16 мм²', 'DIN 46228', 'под винт / клемму'],
-      tags: ['клемма', 'наконечник', 'трубчатый', 'втулка', 'феррула', 'нт', 'обжим', 'din 46228'],
-      specs: [
-        ['Сечение провода', '0,5 / 0,75 / 1 / 1,5 / 2,5 / 4 / 6 / 10 / 16 мм²'],
-        ['Материал', 'медь лужёная'],
-        ['Форма', 'втулка с упорным буртиком'],
-        ['Стандарт', 'DIN 46228']
-      ],
-      use: 'Подготовка многожильного провода под винтовые и пружинные клеммы, исключает распушение жилы.',
-      illo: { kind: 'ferrule' }
-    },
-    {
-      id: 'crimp-ring-bare', cat: 'crimp', name: 'Наконечник кольцевой НК', sub: 'Неизолированный, медь лужёная',
-      chips: ['1,5–25 мм²', 'M4–M12', 'без изоляции'],
-      tags: ['клемма', 'наконечник', 'кольцевой', 'нк', 'неизолированный', 'медь', 'обжим'],
-      specs: [
-        ['Сечение провода', '1,5–2,5 / 2,5–4 / 4–6 / 6–10 / 10–16 / 16–25 мм²'],
-        ['Резьба', 'M4 / M5 / M6 / M8 / M10 / M12'],
-        ['Материал', 'медь лужёная'],
-        ['Особенность', 'после обжима требуется изоляция термоусадкой']
-      ],
-      use: 'Силовые цепи, стартер, генератор, масса — с последующей изоляцией термоусадкой.',
-      illo: { kind: 'ring', insColor: '#b87333', bare: true }
-    },
-    {
-      id: 'crimp-ring-heat', cat: 'crimp', name: 'Наконечник кольцевой с термоусадкой', sub: 'Герметичный, клеевой слой',
-      chips: ['0,5–6 мм²', 'M4–M8', 'IP67'],
-      tags: ['клемма', 'наконечник', 'кольцевой', 'термоусадка', 'герметичный', 'ip67', 'клеевой', 'обжим'],
-      specs: [
-        ['Сечение провода', '0,5–1,5 / 1,5–2,5 / 2,5–4 / 4–6 мм²'],
-        ['Резьба', 'M4 / M5 / M6 / M8'],
-        ['Материал', 'медь лужёная, клеевая термоусадка'],
-        ['Защита', 'IP67 после термоусадки']
-      ],
-      use: 'Ответственные соединения в моторном отсеке, подкрылках и зонах повышенной влажности.',
-      illo: { kind: 'ring', insColor: '#1c2229', heat: true }
-    },
-    {
-      id: 'crimp-female-63', cat: 'crimp', name: 'Клемма «мама» 6,3 мм', sub: 'Плоская, изолированная',
-      chips: ['0,5–4 мм²', '6,3×0,8 мм', 'ПВХ'],
-      tags: ['клемма', 'мама', 'гнездо', 'плоская', '6.3', '6,3', 'изолированная', 'обжим'],
-      specs: [
-        ['Сечение провода', '0,5–1,5 / 1,5–2,5 мм²; отдельные серии до 4 мм²'],
-        ['Размер', '6,3×0,8 мм'],
-        ['Материал', 'латунь лужёная, изоляция ПВХ'],
-        ['Тип', 'гнездо (мама)']
-      ],
-      use: 'Подключение к реле, переключателям, лампам и клеммам типа «папа» 6,3 мм.',
-      illo: { kind: 'female', insColor: '#1f5fa8' }
-    },
-    {
-      id: 'crimp-male-63', cat: 'crimp', name: 'Клемма «папа» 6,3 мм', sub: 'Плоская, изолированная',
-      chips: ['0,5–4 мм²', '6,3×0,8 мм', 'ПВХ'],
-      tags: ['клемма', 'папа', 'штырь', 'плоская', '6.3', '6,3', 'изолированная', 'обжим'],
-      specs: [
-        ['Сечение провода', '0,5–1,5 / 1,5–2,5 мм²; отдельные серии до 4 мм²'],
-        ['Размер', '6,3×0,8 мм'],
-        ['Материал', 'латунь лужёная, изоляция ПВХ'],
-        ['Тип', 'штырь (папа)']
-      ],
-      use: 'Ответная часть для клемм «мама» 6,3 мм в реле, колодках и выключателях.',
-      illo: { kind: 'male', insColor: '#c62828' }
-    },
-    {
-      id: 'crimp-butt', cat: 'crimp', name: 'Гильза соединительная ГСИ', sub: 'Батт-коннектор, изолированная',
-      chips: ['0,5–6 мм²', 'сквозная', 'ПВХ'],
-      tags: ['клемма', 'гильза', 'соединительная', 'батт', 'гси', 'обжим', 'скрутка', 'соединение'],
-      specs: [
-        ['Сечение провода', '0,5–1,5 / 1,5–2,5 / 2,5–4 / 4–6 мм²'],
-        ['Материал', 'медь лужёная, изоляция ПВХ'],
-        ['Цвет изоляции', 'по сечению: белая, красная, синяя, жёлтая'],
-        ['Монтаж', 'двойной обжим с двух сторон']
-      ],
-      use: 'Соединение двух проводов без пайки; после обжима изоляция закрывает место стыка.',
-      illo: { kind: 'butt', insColor: '#1f5fa8' }
-    }
+
   ];
   function hmIlloSvg(inner) {
     return '<svg viewBox="0 0 120 56" preserveAspectRatio="xMidYMid meet" aria-hidden="true">' + inner + '</svg>';
@@ -9676,57 +9701,44 @@ if (startBendDraft(w, wpt)) renderAll();
     if (o.slit) s += '<line x1="18" y1="28" x2="102" y2="28" stroke="#ff9a4d" stroke-width="2" stroke-dasharray="6 4"/>';
     return hmIlloSvg(s);
   }
-  function hmIlloTerminal(kind, o) {
-    o = o || {};
-    var ins = o.insColor || '#1f5fa8', metal = '#cfd8e2', dark = '#0b1117', wire = '#b87333';
-    var s = '';
-    if (kind === 'ring' || kind === 'fork' || kind === 'pin') {
-      s += '<path d="M4 28 H28" stroke="' + wire + '" stroke-width="5" stroke-linecap="round"/>';
-      s += '<rect x="14" y="19" width="34" height="18" rx="5" fill="' + ins + '" stroke="rgba(255,255,255,.22)" stroke-width="1.2"/>';
-      if (o.heat) s += '<rect x="20" y="21" width="28" height="14" rx="5" fill="none" stroke="#ff9a4d" stroke-width="1" stroke-dasharray="3 2"/>';
-      s += '<rect x="46" y="21" width="18" height="14" rx="3" fill="' + metal + '" stroke="#6d7c8b"/>';
-      s += '<line x1="51" y1="21" x2="51" y2="35" stroke="#6d7c8b"/><line x1="57" y1="21" x2="57" y2="35" stroke="#6d7c8b"/>';
-      if (kind === 'ring') {
-        s += '<circle cx="88" cy="28" r="16" fill="none" stroke="' + metal + '" stroke-width="7"/>';
-        s += '<circle cx="88" cy="28" r="16" fill="none" stroke="#6d7c8b" stroke-width="1"/>';
-      } else if (kind === 'fork') {
-        s += '<path d="M62 21 H100 M62 35 H100" stroke="' + metal + '" stroke-width="6" stroke-linecap="round"/>';
-        s += '<path d="M82 21 Q66 28 82 35" fill="none" stroke="' + metal + '" stroke-width="6"/>';
-      } else {
-        s += '<rect x="62" y="23" width="44" height="10" rx="5" fill="' + metal + '" stroke="#6d7c8b"/>';
-      }
-    } else if (kind === 'ferrule') {
-      s += '<path d="M4 28 H26" stroke="' + wire + '" stroke-width="6" stroke-linecap="round"/>';
-      s += '<rect x="24" y="17" width="74" height="22" rx="3" fill="' + metal + '" stroke="#6d7c8b"/>';
-      s += '<rect x="24" y="17" width="60" height="22" rx="3" fill="#ffffff" opacity=".12"/>';
-      s += '<line x1="32" y1="17" x2="32" y2="39" stroke="#7d8b99"/><line x1="88" y1="17" x2="88" y2="39" stroke="#7d8b99"/>';
-    } else if (kind === 'female' || kind === 'male') {
-      s += '<path d="M4 28 H24" stroke="' + wire + '" stroke-width="5" stroke-linecap="round"/>';
-      s += '<rect x="12" y="18" width="38" height="20" rx="6" fill="' + ins + '" stroke="rgba(255,255,255,.22)"/>';
-      if (kind === 'female') {
-        s += '<rect x="48" y="17" width="54" height="22" rx="5" fill="' + metal + '" stroke="#6d7c8b"/>';
-        s += '<rect x="56" y="23" width="28" height="10" rx="2" fill="' + dark + '"/>';
-        s += '<rect x="84" y="20" width="18" height="16" rx="3" fill="#ffffff" opacity=".2"/>';
-        s += '<path d="M98 17 L108 20 V36 L98 39" fill="none" stroke="#6d7c8b" stroke-width="2"/>';
-      } else {
-        s += '<rect x="48" y="21" width="24" height="14" rx="3" fill="' + metal + '" stroke="#6d7c8b"/>';
-        s += '<rect x="70" y="23" width="38" height="10" rx="4" fill="' + metal + '" stroke="#6d7c8b"/>';
-        s += '<circle cx="96" cy="28" r="3" fill="' + dark + '"/>';
-      }
-    } else if (kind === 'butt') {
-      s += '<path d="M4 28 H30 M90 28 H116" stroke="' + wire + '" stroke-width="6" stroke-linecap="round"/>';
-      s += '<rect x="24" y="16" width="72" height="24" rx="12" fill="' + ins + '" stroke="rgba(255,255,255,.25)" stroke-width="1.3"/>';
-      s += '<rect x="40" y="21" width="40" height="14" rx="4" fill="' + metal + '" opacity=".5"/>';
-      s += '<rect x="58" y="16" width="4" height="24" fill="' + dark + '" opacity=".45"/>';
-      s += '<line x1="47" y1="16" x2="47" y2="40" stroke="#6d7c8b"/><line x1="73" y1="16" x2="73" y2="40" stroke="#6d7c8b"/>';
+  function hmIlloCobra(o) {
+    var col = o.color || '#2b3642';
+    var s = '<defs><clipPath id="hm-cobra-clip"><rect x="12" y="16" width="96" height="24" rx="12"/></clipPath></defs>';
+    s += '<rect x="12" y="16" width="96" height="24" rx="12" fill="' + col + '" stroke="#7f93a8" stroke-width="1.4"/>';
+    s += '<g clip-path="url(#hm-cobra-clip)">';
+    for (var x = 6; x < 112; x += 10) {
+      s += '<path d="M' + x + ' 14 L' + (x + 12) + ' 42" stroke="#556a7f" stroke-width="6.4" stroke-linecap="round"/>';
+      s += '<path d="M' + (x + 1.6) + ' 14 L' + (x + 13.6) + ' 42" stroke="#93a8bd" stroke-width="1.7" stroke-linecap="round" opacity=".75"/>';
     }
+    s += '</g>';
+    s += '<ellipse cx="14" cy="28" rx="3.2" ry="9.5" fill="#080c11" stroke="#7f93a8"/>';
+    s += '<ellipse cx="106" cy="28" rx="3.2" ry="9.5" fill="#080c11" stroke="#7f93a8"/>';
     return hmIlloSvg(s);
   }
   function hmIllustration(it) {
     var o = it.illo || {};
     if (o.kind === 'shrink') return hmIlloShrink(o);
     if (o.kind === 'corr') return hmIlloCorr(o);
-    return hmIlloTerminal(o.kind || 'ring', o);
+    if (o.kind === 'cobra') return hmIlloCobra(o);
+    return hmIlloSvg('');
+  }
+  function hmAssignMaterial(matId) {
+    var mat = hMatById(matId);
+    if (!mat) return;
+    var hs = harnessStats();
+    var keys = Object.keys(state.sel || {});
+    var target = null;
+    if (keys.length === 1 && hs.bundleBySeg[keys[0]]) target = keys[0];
+    else if (keys.length > 1) {
+      var b0 = hs.bundleBySeg[keys[0]];
+      if (b0 && keys.every(function (k) { return hs.bundleBySeg[k] === b0; })) target = keys[0];
+    }
+    if (!target) { toast('Сначала выберите жгут на канве (вкладка «Жгуты») — затем нажмите «Назначить»'); return; }
+    pushHistory();
+    hApplyBundleMat(target, mat.id);
+    projectDirty = true; scheduleAutosave();
+    renderAll();
+    toast('Материал «' + mat.name + '» назначен жгуту', 'ok');
   }
   function renderHarnessMaterials() {
     var list = $('#hmList');
@@ -9755,7 +9767,9 @@ if (startBendDraft(w, wpt)) renderAll();
       if (open) {
         html += '<div class="hm-details">' +
           (it.specs || []).map(function (sp) { return '<div class="hm-kv"><span>' + esc(sp[0]) + '</span><b>' + esc(sp[1]) + '</b></div>'; }).join('') +
-          '<div class="hm-use">' + esc(it.use || '') + '</div></div>';
+          '<div class="hm-use">' + esc(it.use || '') + '</div>' +
+          '<button class="btn ghost wide hm-assign" type="button" data-hm-assign="' + esc(it.id) + '" title="Назначить материал выбранному на канве жгуту">Назначить выбранному жгуту</button>' +
+          '</div>';
       }
       html += '</div>';
     });
@@ -9774,6 +9788,8 @@ if (startBendDraft(w, wpt)) renderAll();
     var list = $('#hmList');
     if (list) {
       list.addEventListener('click', function (e) {
+        var asg = e.target.closest ? e.target.closest('[data-hm-assign]') : null;
+        if (asg) { hmAssignMaterial(asg.getAttribute('data-hm-assign')); return; }
         var card = e.target.closest ? e.target.closest('.hm-card') : null;
         if (!card) return;
         var id = card.getAttribute('data-hm-id');
@@ -11129,6 +11145,9 @@ function renderInspector() {
         (hasMan ? '<button class="btn ghost" type="button" data-act="segLenAuto" data-seg="' + esc(bundle.id) + '">Авто</button>' : '') +
         '</div></div>' +
         '<div class="pal-hint" style="margin-top:4px">Длина задаётся вручную на весь жгут (включая изломы) для расчёта проводов и спецификации; вид жгута не меняется.</div>' +
+        '<div class="field" style="margin-top:8px"><label>Материал жгута</label>' +
+        '<select class="select" data-seg-mat="' + esc(bundle.id) + '">' + hMatOptionsHtml(bundle.mat || '') + '</select></div>' +
+        '<div class="pal-hint" style="margin-top:4px">Материал виден на канве, когда в разделе «Плетение» выключено «Показывать плетение на жгутах».</div>' +
         kv('Проводов', bundle.count) +
         kv('Слоёв', pack.layers.length ? pack.layers.length : '—') +
         kv('Ø пучка', pack.outerD ? fmtN(pack.outerD, 1) + ' мм' : '—') +
@@ -11201,12 +11220,13 @@ function renderInspector() {
         kv('Проводов в жгутах', hs.routed + ' из ' + project.wires.length)) +
       section('Концентричное плетение',
         '<label class="chk-row"><input type="checkbox" data-braid="enabled"' + (b.enabled ? ' checked' : '') + '><span><b>Пересчитывать длину проводов</b><i>по концентрическим слоям</i></span></label>' +
-        '<label class="chk-row"><input type="checkbox" data-braid="show"' + (b.show ? ' checked' : '') + '><span><b>Показывать плетение на жгутах</b><i>цветные жилы на канве</i></span></label>' +
+        '<label class="chk-row"><input type="checkbox" data-braid="show"' + (b.show ? ' checked' : '') + '><span><b>Показывать плетение на жгутах</b><i>цветные жилы; выкл. — виден материал жгутов</i></span></label>' +
         '<label class="chk-row"><input type="checkbox" data-braid="alternate"' + (b.alternate ? ' checked' : '') + '><span><b>Чередовать направление слоёв</b><i>попеременно S/Z</i></span></label>' +
         field('Шаг плетения, мм/виток', '<input class="input" type="number" min="5" max="500" step="5" data-braid="pitch" value="' + b.pitch + '">') +
         '<div id="braidInsSummary" class="braid-summary">' + braidSummaryRowsHtml(bd) + '</div>' +
         '<button class="btn primary wide" data-act="openBraid" style="margin-top:8px">Вид расчёта плетения</button>' +
-        '<div class="pal-hint">Шаг — длина одного полного оборота жилы вокруг оси жгута. Наружные слои длиннее внутренних.</div>') +
+        '<div class="pal-hint">Шаг — длина одного полного оборота жилы вокруг оси жгута. Наружные слои длиннее внутренних.</div>' +
+        '<div class="pal-hint">Материал жгута (термоусадка, гофра, «Кобра») назначается в свойствах жгута или кнопкой «Назначить» в карточке материала и рисуется на канве, когда «Показывать плетение на жгутах» выключено.</div>') +
       section('Подложка',
         '<div class="row3">' +
         button('btn ghost', 'bgLoad', h.bg ? 'Заменить' : 'Загрузить') +
@@ -11416,7 +11436,7 @@ function renderInspector() {
     var ins = $('#inspector');
     ins.addEventListener('focusin', function (e) {
       var t = e.target;
-      if ((t.hasAttribute('data-prop') || t.hasAttribute('data-pin-name') || t.hasAttribute('data-braid') || t.hasAttribute('data-seg-len') || t.hasAttribute('data-point-name')) && !t.dataset.session) { t.dataset.session = '1'; pushHistory(); }
+      if ((t.hasAttribute('data-prop') || t.hasAttribute('data-pin-name') || t.hasAttribute('data-braid') || t.hasAttribute('data-seg-len') || t.hasAttribute('data-seg-mat') || t.hasAttribute('data-point-name')) && !t.dataset.session) { t.dataset.session = '1'; pushHistory(); }
     });
     ins.addEventListener('input', function (e) {
       var camAttr = e.target.getAttribute && e.target.getAttribute('data-d3cam');
@@ -11449,6 +11469,7 @@ function renderInspector() {
       applyProp(e);
       if (t.dataset && t.dataset.braid) { syncBraidInputs(); renderInspector(); }
       if (t.dataset && t.dataset.segLen) { renderInspector(); }
+      if (t.dataset && t.dataset.segMat) { renderInspector(); }
     });
     ins.addEventListener('click', function (e) {
       var sideBtn = e.target.closest('[data-pin-side]');
@@ -11531,6 +11552,14 @@ function renderInspector() {
           break;
         }
       }
+      return;
+    }
+    var segMatId = t.dataset && t.dataset.segMat;
+    if (segMatId) {
+      hApplyBundleMat(segMatId, t.value || '');
+      projectDirty = true; scheduleAutosave();
+      renderCanvas();
+      renderStatus();
       return;
     }
     var segLenId = t.dataset && t.dataset.segLen;

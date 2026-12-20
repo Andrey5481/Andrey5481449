@@ -385,6 +385,8 @@ body.mode-harness .side.left > #palette { display: none !important; }
 .hm-kv b { color: var(--muted); font-weight: 500; text-align: right; }
 .hm-use { margin-top: 1px; font-size: 9px; line-height: 1.38; color: var(--muted); }
 .hm-foot { flex: 0 0 auto; border-top: 1px solid var(--line); padding: 6px 8px 8px; font-size: 8.8px; line-height: 1.38; color: var(--dim); }
+.hm-assign { margin-top: 6px; height: 25px; font-size: 9.5px; }
+.h-mat-group { cursor: pointer; }
 
 /* ---------- Принципиальная схема: лист А4, блоки, связи ---------- */
 .p-sheet, .p-pinout-zone { pointer-events: none; }
