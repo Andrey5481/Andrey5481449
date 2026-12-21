@@ -5,7 +5,7 @@
 
   /* Версия приложения. Должна совпадать с тегом релиза на GitHub (vX.Y.Z).
      Это единственный источник версии: build.ps1 и заголовок окна читают её отсюда. */
-  var APP_VERSION = '1.2.0';
+  var APP_VERSION = '1.3.0';
 
   var SVGNS = 'http://www.w3.org/2000/svg';
   var KEY = 'sportwire.autosave.v1';
@@ -938,18 +938,20 @@ function wireBends(w) {
   function wireLengthM(w) {
     var scale = project.scale == null ? 5 : project.scale;
     var margin = project.margin == null ? 15 : project.margin;
+    /* добавка на посадку контакта и вход в бэкшелл — на каждый конец, приходящий в контакт компонента */
+    var ex = wireEndsExtraM(w);
     var hp = editingPrincipalPage() ? null : harnessWirePath(w);
     if (hp) {
       var bd = harnessBraidData();
       var bi = bd.byWire[w.id];
-      if (bi && bi.routed) return bi.finalM;
-      return hp.len * scale / 1000 * (1 + margin / 100);
+      if (bi && bi.routed) return bi.finalM; /* finalM уже включает добавку (extraM) */
+      return hp.len * scale / 1000 * (1 + margin / 100) + ex;
     }
     var pts = routeEndpoints(w), px = 0;
     for (var i = 0; i < pts.length - 1; i++) {
       px += Math.sqrt(Math.pow(pts[i + 1].x - pts[i].x, 2) + Math.pow(pts[i + 1].y - pts[i].y, 2));
     }
-    return px * scale / 1000 * (1 + margin / 100);
+    return px * scale / 1000 * (1 + margin / 100) + ex;
   }
   function wireSummary() {
     var map = {}, order = [];
@@ -957,7 +959,7 @@ function wireBends(w) {
       var name = wireName(w);
       var key = w.gauge + '|' + name;
       if (!map[key]) {
-        map[key] = { gauge: w.gauge, colorName: name, color: w.color, color2: w.color2 || null, count: 0, meters: 0, price: wirePrice(w.gauge) };
+        map[key] = { gauge: w.gauge, colorName: name, color: w.color, color2: w.color2 || null, count: 0, meters: 0, price: wireUnitPrice(w.gauge) };
         order.push(key);
       }
       map[key].count++;
@@ -1411,6 +1413,7 @@ function wireBends(w) {
     var cfg = braidCfg();
     var h = project.harness || {};
     var parts = [project.scale == null ? 5 : project.scale, cfg.enabled ? 1 : 0, cfg.pitch, cfg.alternate ? 1 : 0, project.margin == null ? 15 : project.margin];
+    parts.push('ex' + (Number(project.contactDepth) || 0) + '+' + (Number(project.backshell) || 0));
     (project.components || []).forEach(function (c) {
       var p = h.pos && h.pos[c.id] || { x: 0, y: 0 };
       parts.push(c.id + '@' + p.x + ',' + p.y);
@@ -1496,7 +1499,8 @@ function wireBends(w) {
         info.axialM = axialM;
         info.factor = axialPx > 0 ? weighted / axialPx : 1;
         info.braidM = info.axialM * info.factor;
-        info.finalM = info.braidM * (1 + margin / 100);
+        info.extraM = wireEndsExtraM(w);
+        info.finalM = info.braidM * (1 + margin / 100) + info.extraM;
         info.deltaM = info.braidM - info.axialM;
         info.deltaPct = info.axialM > 0 ? (info.factor - 1) * 100 : 0;
         info.routed = true;
@@ -1814,6 +1818,10 @@ function wireBends(w) {
       sym: function () { return ''; },
       pinDefaults: pins.reduce(function (o, p) { if (p.name) o[p.id] = p.name; return o; }, {})
     };
+    /* характеристики разъёма из каталога/импорта (серия, допустимое сечение контакта) */
+    if (rec.series) def.series = rec.series;
+    if (rec.gaugeMin != null && isFinite(rec.gaugeMin)) def.gaugeMin = rec.gaugeMin;
+    if (rec.gaugeMax != null && isFinite(rec.gaugeMax)) def.gaugeMax = rec.gaugeMax;
     def.icon = function () {
       if (def.photo) {
         return '<image href="' + def.photo + '" x="1" y="1" width="38" height="30" preserveAspectRatio="xMidYMid slice"/>' +
@@ -1883,6 +1891,7 @@ function wireBends(w) {
           return { id: p.id, name: p.name || '', label: p.label != null ? p.label : null, color: p.color || null, note: p.note || '',
             x: p.x, y: p.y, dir: p.dir || null, role: p.role || 'signal' };
         }),
+        series: d.series || null, gaugeMin: d.gaugeMin != null ? d.gaugeMin : null, gaugeMax: d.gaugeMax != null ? d.gaugeMax : null,
         photo: d.photo || null, rows: Array.isArray(d.rows) ? 9 : d.rows, cols: Array.isArray(d.cols) ? 9 : d.cols, view: d.view,
         flip: d.viewSide === 'front'
       });
@@ -4177,6 +4186,7 @@ function wireBends(w) {
   }
   function renderHarness() {
     var h = ensureHarness();
+    if (formboardCfg().on) { renderFormboard(); return; }
     var bg = '';
     if (h.bg && h.showBg !== false) {
       bg = '<image class="bg-img" href="' + h.bg + '" x="' + h.bgX + '" y="' + h.bgY + '" width="' + h.bgW + '" height="' + h.bgH + '" opacity="' + (h.bgOpacity == null ? 0.5 : h.bgOpacity) + '" preserveAspectRatio="none"/>';
@@ -4467,6 +4477,22 @@ function wireBends(w) {
       }
       var rad = n.type === 'comp' ? hNodeRot(n.comp) * Math.PI / 180 : 0;
       var cs = Math.cos(rad), sn = Math.sin(rad);
+      /* над узлом разъёма может выводиться иллюстрация распиновки (showPin): учитываем её в габарите,
+         чтобы в печати/отчёте заголовок и рамка не обрезали и не наезжали на распиновку */
+      if (n.type === 'comp' && n.comp && n.comp.showPin) {
+        var hd = LIB[n.comp.type] || {};
+        var iwB = 0, ihB = 0;
+        if (hd.face && hd.grid) { var gmB = compactGridMeta(hd); iwB = gmB.w; ihB = gmB.h; }
+        else if (hd.face) { var szB = pinIlloSize(hd); iwB = szB.w; ihB = szB.h; }
+        if (iwB > 0) {
+          var topB = isConnNode(n.comp) ? 92 : 64;
+          [[-iwB / 2, -ihB - topB], [iwB / 2, -ihB - topB], [iwB / 2, -topB], [-iwB / 2, -topB]].forEach(function (pt) {
+            var rxB = pt[0] * cs - pt[1] * sn, ryB = pt[0] * sn + pt[1] * cs;
+            minx = Math.min(minx, n.x + rxB); maxx = Math.max(maxx, n.x + rxB);
+            miny = Math.min(miny, n.y + ryB); maxy = Math.max(maxy, n.y + ryB);
+          });
+        }
+      }
       corners.forEach(function (pt) {
         var rx = pt[0] * cs - pt[1] * sn, ry = pt[0] * sn + pt[1] * cs;
         minx = Math.min(minx, n.x + rx); maxx = Math.max(maxx, n.x + rx);
@@ -5025,7 +5051,7 @@ function wireBends(w) {
       var bds = harnessBraidData();
       $('#statCounts').textContent = project.components.length + ' узлов · ' + hs.list.length + ' жгутов · ' +
         fmtN(total, 1) + ' м' + (bds.enabled && bds.routed ? ' · провода ' + fmtN(bds.totalFinalM, 1) + ' м' : '') +
-        ' · ' + hs.routed + '/' + project.wires.length + ' проводов';
+        ' · ' + hs.routed + '/' + project.wires.length + ' проводов' + (formboardCfg().on ? ' · форма 1:1' : '');
     } else {
       var sum = wireSummary();
       $('#statCounts').textContent = project.components.length + ' компонентов · ' + project.wires.length + ' проводов · ' +
@@ -5438,7 +5464,8 @@ function wireBends(w) {
     renderOverlay();
   }
   function zoomBy(factor, sx, sy) {
-    var newZoom = clamp(state.zoom * factor, 0.2, 4);
+    /* в форме жгута «показать всё» может дать < 20 % (длинный жгут на A4-панелях) — не подскакиваем при первом «+» */
+    var newZoom = clamp(state.zoom * factor, state.viewMode === 'harness' && formboardCfg().on ? 0.02 : 0.2, 4);
     if (sx != null) {
       var wx = (sx - state.pan.x) / state.zoom, wy = (sy - state.pan.y) / state.zoom;
       state.pan.x = sx - wx * newZoom; state.pan.y = sy - wy * newZoom;
@@ -5449,11 +5476,12 @@ function wireBends(w) {
   function fitView() {
     var is3 = state.viewMode === '3d', isP = state.viewMode === 'principal';
     if (is3) { d3Ensure(); d3Recenter(); }
-    var bb = state.viewMode === 'harness' ? harnessBBox() : (is3 ? d3Bounds() : (isP ? { x: 0, y: 0, w: P_SHEET_W, h: P_SHEET_H } : contentBBox()));
+    var bb = state.viewMode === 'harness' ? (formboardCfg().on ? fbBBox() : harnessBBox()) : (is3 ? d3Bounds() : (isP ? { x: 0, y: 0, w: P_SHEET_W, h: P_SHEET_H } : contentBBox()));
     var rect = board.getBoundingClientRect();
     if (!bb) { state.zoom = 1; state.pan = { x: rect.width / 2 - 200, y: rect.height / 2 - 120 }; refreshTransform(); renderStatus(); return; }
     var pad = isP ? 24 : 80;
-    var zoom = clamp(Math.min(rect.width / (bb.w + pad), rect.height / (bb.h + pad)), 0.2, 1.4);
+    var fbOn = state.viewMode === 'harness' && formboardCfg().on;
+    var zoom = clamp(Math.min(rect.width / (bb.w + pad), rect.height / (bb.h + pad)), fbOn ? 0.02 : 0.2, fbOn ? 4 : 1.4);
     state.zoom = zoom;
     state.pan = { x: (rect.width - bb.w * zoom) / 2 - bb.x * zoom, y: (rect.height - bb.h * zoom) / 2 - bb.y * zoom };
     refreshTransform();
@@ -5593,7 +5621,10 @@ function wireBends(w) {
        не перехватываем указатель выделением/перетаскиванием — клик обработает общий обработчик */
     if (e.target.closest && e.target.closest('[data-flip-side]')) return;
     if (state.viewMode === '3d') { d3Down(e); return; }
-    if (state.viewMode === 'harness') { harnessDown(e); return; }
+    if (state.viewMode === 'harness') {
+      if (formboardCfg().on) { if (e.button === 0) e.preventDefault(); return; }
+      harnessDown(e); return;
+    }
     if (state.viewMode === 'principal') { principalDown(e); return; }
     if ((state.viewMode === 'schem' || state.viewMode === 'principal') && state.bendDraft) {
       if (e.button === 0) {
@@ -10121,7 +10152,7 @@ if (startBendDraft(w, wpt)) renderAll();
     var tab = tabEl ? tabEl.dataset.tab : 'lib';
     if (tab === 'wires') { renderWireLib(); return; }
     if (tab === 'devices') { renderDevices(); return; }
-    var html = '<button class="btn ghost wide" id="btnNewType" style="margin:2px 2px 8px">+ Свой компонент</button>';
+    var html = '<div class="pal-actions"><button class="btn ghost" id="btnNewType">+ Свой компонент</button><button class="btn ghost" id="btnCatalog" title="Каталог разъёмов и контактов: серии, характеристики, импорт CSV/JSON">Каталог…</button></div>';
     var any = false;
     function matchItem(id) {
       return !q || (LIB[id].name + ' ' + LIB[id].short + ' ' + id + ' ' + (LIB[id].search || '')).toLowerCase().indexOf(q) >= 0;
@@ -10249,6 +10280,7 @@ if (startBendDraft(w, wpt)) renderAll();
   var paletteEl = $('#palette');
   paletteEl.addEventListener('click', function (e) {
     if (e.target.closest('#btnNewType')) { openTypeModal(); return; }
+    if (e.target.closest('#btnCatalog')) { openCatalogModal(); return; }
     var subToggle = e.target.closest('[data-subcat-toggle]');
     if (subToggle) {
       var skey = subToggle.getAttribute('data-subcat-toggle');
@@ -10543,6 +10575,9 @@ function renderInspector() {
     var el = $('#inspector');
     if (state.rightTab === 'checks') { renderChecks(); return; }
     if (state.rightTab === 'spec') { renderSpec(); return; }
+    if (state.rightTab === 'cutlist') { renderCutList(); return; }
+    if (state.rightTab === 'build') { renderBuildChecklist(); return; }
+    if (state.rightTab === 'revs') { renderRevisions(); return; }
     var count = Object.keys(state.sel).length;
     if (state.viewMode === 'harness') { renderHarnessInspector(el); return; }
     if (state.viewMode === 'principal') { renderPrincipalInspector(el); return; }
@@ -11194,6 +11229,31 @@ function renderInspector() {
     var manLen = hasMan ? bundle.length : 0;
     var ends = hBundleEnds(bundle);
     var bendNote = bundle.segIds.length > 1 ? (' · изломов: ' + (bundle.segIds.length - 1)) : '';
+    /* сечение жгута и подбор покрытия по диаметру пучка */
+    var fitD = pack.outerD || 0;
+    var curFit = bundle.mat ? hMatFit(bundle.mat, fitD) : null;
+    var recFit = hMatFitBest(fitD);
+    var fitHtml = '';
+    if (fitD > 0) {
+      var fillPct = bundle.area > 0 ? Math.min(99, Math.round(bundle.area / (Math.PI / 4 * fitD * fitD) * 100)) : 0;
+      fitHtml += kv('Ø пучка', fmtN(fitD, 1) + ' мм') + kv('Заполнение', fillPct + ' %') + kv('Площадь жил', fmtN(bundle.area, 1) + ' мм²');
+      if (bundle.mat && curFit) {
+        fitHtml += '<div class="fit-line ' + (curFit.ok ? 'ok' : 'bad') + '"><b>' + esc((hMatById(bundle.mat) || {}).name || '') + '</b> — ' + esc(curFit.text) + '</div>';
+      } else {
+        fitHtml += '<div class="fit-line warn">Материал не назначен.' + (recFit ? ' Рекомендуется: <b>' + esc(recFit.name) + '</b> (' + esc(recFit.fit.short) + ').' : '') + '</div>';
+      }
+      var fitRows = '';
+      hMatFitList().forEach(function (mid) {
+        var m = hMatById(mid); if (!m) return;
+        var f = hMatFit(mid, fitD);
+        fitRows += '<div class="fit-row' + (f.ok ? '' : ' no') + (bundle.mat === mid ? ' cur' : '') + '"><span class="fit-name">' + esc(m.name) + '</span><span class="fit-size">' + esc(f.short) + '</span>' +
+          '<button class="btn ghost fit-btn" type="button" data-act="fitMat" data-mat="' + esc(mid) + '" data-seg="' + esc(bundle.id) + '" title="' + esc(f.text) + '">' + (bundle.mat === mid ? '✓' : 'Назначить') + '</button></div>';
+      });
+      fitHtml += '<div class="fit-head">Подбор по диаметру пучка</div><div class="fit-list">' + fitRows + '</div>';
+      fitHtml += '<div class="pal-hint">Типоразмер подобран по наружному диаметру упаковки жил. Термоусадка — по коэффициенту усадки: до усадки ≥ пучка, после — не больше пучка.</div>';
+    } else {
+      fitHtml = '<div class="spec-empty">В жгуте нет проводов — сечение не рассчитано. Проложите провода через жгут на схеме.</div>';
+    }
     el.innerHTML =
       section('Жгут ' + bundleIndex(bundle.id),
         kv('От', hBundleEndLabel(bundle, ends.a)) +
@@ -11213,6 +11273,7 @@ function renderInspector() {
         kv('Плетение', bd.enabled ? ('шаг ' + fmtN(bd.pitch, 0) + ' мм/виток') : 'выключено') +
         kv('Сечение, мм²', fmtN(bundle.area, 1)) +
         kv('Труба', bundle.tube ? 'Ø' + bundle.tube + ' мм' : '—')) +
+      section('Сечение и покрытие', fitHtml) +
       section('Провода в жгуте', rows +
         '<button class="btn ghost wide" data-act="openBraid" style="margin-top:8px">Вид расчёта плетения</button>') +
       section('Действия', '<div class="row3">' + button('btn danger', 'delete', 'Удалить') + '</div>');
@@ -11269,9 +11330,22 @@ function renderInspector() {
     var hs = harnessStats();
     var b = braidCfg();
     var bd = harnessBraidData();
+    var fbc = formboardCfg();
+    var fb = formboardLayout();
     var totalLen = 0;
     hs.list.forEach(function (st) { totalLen += st.length; });
     el.innerHTML =
+      section('Форма жгута 1:1',
+        '<label class="chk-row"><input type="checkbox" data-fb="on"' + (fbc.on ? ' checked' : '') + '><span><b>Показывать форму жгута 1:1</b><i>реальные длины и толщина, скругления изгибов, панели A4</i></span></label>' +
+        '<div class="row2">' +
+          field('Лист формы', '<select class="select" data-fb="sheet">' + Object.keys(FB_SHEETS).map(function (k) { return '<option value="' + k + '"' + (fbSheet().id === k ? ' selected' : '') + '>' + esc(FB_SHEETS[k].name) + '</option>'; }).join('') + '</select>') +
+          field('Радиус изгиба, мм (0 — авто)', '<input class="input" type="number" min="0" max="200" step="5" data-fb="radius" value="' + fbc.radius + '">') +
+        '</div>' +
+        formboardSummaryHtml(fb) +
+        '<div class="row2" style="margin-top:6px">' +
+          '<button class="btn primary" type="button" data-act="fbPdf">PDF 1:1…</button>' +
+          '<button class="btn ghost" type="button" data-act="fbFit">Показать всё</button>' +
+        '</div>') +
       section('Лист жгутов',
         kv('Узлов', project.components.length) +
         kv('Участков жгута', hs.list.length) +
@@ -11294,7 +11368,10 @@ function renderInspector() {
         (h.bg ? '<div class="field" style="margin-top:9px"><label>Прозрачность, %</label><input id="bgOpacity" class="input" type="range" data-prop="bgOpacity" min="10" max="90" value="' + Math.round((h.bgOpacity == null ? 0.5 : h.bgOpacity) * 100) + '"></div>' : '<div class="pal-hint">Фото или чертёж кузова, моторного отсека или пола — жгуты рисуются поверх.</div>')) +
       section('Параметры',
         '<div class="row2">' + field('Масштаб, мм/px', '<input class="input" data-prop="scale" type="number" step="0.5" min="0.1" value="' + (project.scale == null ? 5 : project.scale) + '">') +
-        field('Запас, %', '<input class="input" data-prop="margin" type="number" step="5" min="0" value="' + (project.margin == null ? 15 : project.margin) + '">') + '</div>') +
+        field('Запас, %', '<input class="input" data-prop="margin" type="number" step="5" min="0" value="' + (project.margin == null ? 15 : project.margin) + '">') + '</div>' +
+        '<div class="row2">' + field('Посадка контакта, мм/конец', '<input class="input" data-prop="contactDepth" type="number" step="1" min="0" value="' + (project.contactDepth == null ? 0 : project.contactDepth) + '">') +
+        field('Вход в бэкшелл, мм/конец', '<input class="input" data-prop="backshell" type="number" step="1" min="0" value="' + (project.backshell == null ? 0 : project.backshell) + '">') + '</div>' +
+        '<div class="pal-hint">Добавка прибавляется к длине каждого провода за каждый конец, приходящий в контакт компонента (после запаса %). Учитывается в спецификации, нарезке и плетении.</div>') +
       section('Действия', '<div class="row3">' + button('btn ghost', 'autoLayout', 'Авторасстановка') + '</div>') +
       section('Как собрать жгут', '<div class="spec-empty" style="text-align:left;padding:2px 0">' +
         '1. Расставьте узлы на подложке.<br>2. Инструмент <b>Жгут (W)</b>: клик по узлу A, затем по узлу B.<br>3. Для <b>сращивания жгутов</b> начните жгут от узла и кликните по линии существующего жгута (или воспользуйтесь точкой P).<br>4. Провода из схемы пойдут по кратчайшему пути автоматически.<br>5. Узлы поворачиваются кратно <b>45°</b> (R / Shift+R или в свойствах). Когда жгут меняет направление, устройство разворачивается вслед за ним само.</div>');
@@ -11495,7 +11572,7 @@ function renderInspector() {
     var ins = $('#inspector');
     ins.addEventListener('focusin', function (e) {
       var t = e.target;
-      if ((t.hasAttribute('data-prop') || t.hasAttribute('data-pin-name') || t.hasAttribute('data-braid') || t.hasAttribute('data-seg-len') || t.hasAttribute('data-seg-mat') || t.hasAttribute('data-multi-bundle-mat') || t.hasAttribute('data-point-name')) && !t.dataset.session) { t.dataset.session = '1'; pushHistory(); }
+      if ((t.hasAttribute('data-prop') || t.hasAttribute('data-pin-name') || t.hasAttribute('data-braid') || t.hasAttribute('data-fb') || t.hasAttribute('data-seg-len') || t.hasAttribute('data-seg-mat') || t.hasAttribute('data-multi-bundle-mat') || t.hasAttribute('data-point-name')) && !t.dataset.session) { t.dataset.session = '1'; pushHistory(); }
     });
     ins.addEventListener('input', function (e) {
       var camAttr = e.target.getAttribute && e.target.getAttribute('data-d3cam');
@@ -11570,6 +11647,32 @@ function renderInspector() {
       else if (act === 'hshowUnused') { var hp3 = compById(Object.keys(state.sel)[0]); if (hp3) { hp3.hideUnused = !hp3.hideUnused; renderAll(); } }
       else if (act === 'hrot') { rotateHarnessSelection(parseInt(b.dataset.v, 10) || 0); }
       else if (act === 'openBraid') { openBraidModal(); }
+      else if (act === 'fbPdf') { openExportModal(); }
+      else if (act === 'fbFit') { fitView(); }
+      else if (act === 'clHide') { state.clHideDone = !state.clHideDone; renderBuildChecklist(); }
+      else if (act === 'clReset') {
+        if (project.buildCheck && Object.keys(project.buildCheck).length) {
+          project.buildCheck = {}; projectDirty = true; scheduleAutosave(); renderBuildChecklist(); renderStatus(); toast('Отметки чек-листа сброшены', 'ok');
+        }
+      }
+      else if (act === 'revCreate') {
+        var nmInp = document.getElementById('revName'), ntInp = document.getElementById('revNote');
+        var recRv = createRevision(nmInp ? nmInp.value : '', ntInp ? ntInp.value : '');
+        if (recRv) { toast('Ревизия «' + recRv.name + '» сохранена', 'ok'); renderRevisions(); }
+      }
+      else if (act === 'revDiff') { state.revDiff = (state.revDiff === b.dataset.rev) ? null : b.dataset.rev; state.revDel = null; state.revRestore = null; renderRevisions(); }
+      else if (act === 'revRestore') {
+        if (state.revRestore === b.dataset.rev) { state.revRestore = null; restoreRevision(b.dataset.rev); }
+        else { state.revRestore = b.dataset.rev; state.revDel = null; renderRevisions(); }
+      }
+      else if (act === 'revDelete') {
+        if (state.revDel === b.dataset.rev) { deleteRevision(b.dataset.rev); state.revDel = null; state.revDiff = null; renderRevisions(); toast('Ревизия удалена', 'ok'); }
+        else { state.revDel = b.dataset.rev; state.revRestore = null; renderRevisions(); }
+      }
+      else if (act === 'fitMat') {
+        var fmId = b.dataset.mat, fmSeg = b.dataset.seg || Object.keys(state.sel)[0];
+        if (fmId && fmSeg) { pushHistory(); hApplyBundleMat(fmSeg, fmId); projectDirty = true; scheduleAutosave(); renderAll(); }
+      }
       else if (act === 'segLenAuto') {
         var segAutoId = b.dataset.seg || Object.keys(state.sel)[0];
         pushHistory();
@@ -11598,6 +11701,15 @@ function renderInspector() {
   }
   function applyProp(e) {
     var t = e.target;
+    var clId = t.dataset && t.dataset.cl;
+    if (clId) {
+      if (e.type !== 'change') return;
+      setChecklistItem(clId, !!t.checked);
+      var insEl = $('#inspector'), clScroll = insEl.scrollTop;
+      renderBuildChecklist();
+      insEl.scrollTop = clScroll;
+      return;
+    }
     var pointNameId = t.dataset && t.dataset.pointName;
     if (pointNameId) {
       var pNodes = (project.harness && project.harness.nodes) || [];
@@ -11643,6 +11755,12 @@ function renderInspector() {
     }
     var br = t.dataset && t.dataset.braid;
     if (br) { setBraidOption(br, t.type === 'checkbox' ? t.checked : t.value); return; }
+    var fbOpt = t.dataset && t.dataset.fb;
+    if (fbOpt) {
+      /* радиус обновляем «мягко» при вводе, чтобы поле не теряло фокус; сводка обновится по change */
+      setFormboardOption(fbOpt, t.type === 'checkbox' ? t.checked : t.value, fbOpt === 'radius' && e.type === 'input');
+      return;
+    }
     var p = t.dataset.prop;
     if (!p) return;
     var id;
@@ -11684,7 +11802,7 @@ function renderInspector() {
       var rpP = canonicalProject();
       if (p === 'car' || p === 'author' || p === 'date' || p === 'notes' || p === 'title') rpP[p] = t.value;
       else if (p === 'snap') { rpP.snap = t.checked; if (editingPrincipalPage()) project.snap = t.checked; }
-      else if (p === 'scale' || p === 'margin' || p === 'minOrder') { rpP[p] = parseFloat(t.value) || 0; if (editingPrincipalPage()) syncPrincipalPageMeta(); }
+      else if (p === 'scale' || p === 'margin' || p === 'minOrder' || p === 'contactDepth' || p === 'backshell') { rpP[p] = parseFloat(t.value) || 0; if (editingPrincipalPage()) syncPrincipalPageMeta(); }
       else if (p === 'bgOpacity') { ensureHarness(); project.harness.bgOpacity = (parseFloat(t.value) || 50) / 100; renderCanvas(); }
       projectDirty = true;
       scheduleAutosave();
@@ -11744,6 +11862,8 @@ function renderInspector() {
     });
     for (var r in refs) if (refs[r] > 1) items.push({ lvl: 'bad', msg: 'Дубликат позиции: <b>' + esc(r) + '</b> ×' + refs[r], tid: null });
 
+    /* производственные проверки: провода ↔ контакты, жгуты, цены */
+    try { productionChecks(items); } catch (e) { }
     return items;
   }
   function netGroups() {
@@ -11769,122 +11889,2220 @@ function renderInspector() {
       return;
     }
     var html = '<div class="insp-section"><div class="insp-title">Найдено проблем: ' + items.length + '</div>';
-    items.forEach(function (it) {
-      html += '<div class="check-item" data-id="' + (it.tid || '') + '"><span class="ci ' + it.lvl + '"></span><div class="ct">' + it.msg + '</div></div>';
+    items.forEach(function (it, idx) {
+      html += '<div class="check-item" data-idx="' + idx + '"' + (it.tid ? ' data-id="' + it.tid + '"' : '') + '><span class="ci ' + it.lvl + '"></span><div class="ct">' + it.msg + '</div></div>';
     });
     html += '</div>';
     el.innerHTML = html;
     el.querySelectorAll('.check-item[data-id]').forEach(function (row) {
       row.addEventListener('click', function () {
         var id = row.dataset.id; if (!id) return;
+        var it = items[parseInt(row.dataset.idx, 10)] || {};
+        if (it.view && state.viewMode !== it.view) { try { setViewMode(it.view); } catch (e) { } }
         state.sel = {}; state.sel[id] = true;
-        centerOn(id);
+        if (id.indexOf('hs') !== 0) centerOn(id);
         setRightTab('props');
         renderAll();
       });
     });
   }
 
-  /* ===================== spec ===================== */
-  function renderSpec() {
-    var el = $('#inspector');
-    var compCount = project.components.length, wireCount = project.wires.length;
-    var sum = wireSummary();
-    var byType = {};
-    project.components.forEach(function (c) {
-      (byType[c.type] = byType[c.type] || []).push(c);
+  /* =====================================================================
+     Производственный пакет: цены, спецификация (BOM), лист нарезки,
+     расширенные проверки, PDF-документация, импорт списка проводов.
+     ===================================================================== */
+
+  /* ---------- цены (хранятся в проекте; окно «Цены и наценка») ---------- */
+  function pricing() {
+    var root = canonicalProject() || project;
+    if (!root.pricing || typeof root.pricing !== 'object') root.pricing = {};
+    var p = root.pricing;
+    if (!p.wire || typeof p.wire !== 'object') p.wire = {};
+    if (!p.mat || typeof p.mat !== 'object') p.mat = {};
+    if (!p.comp || typeof p.comp !== 'object') p.comp = {};
+    if (!p.contact || typeof p.contact !== 'object') p.contact = {};
+    if (p.markup == null || !isFinite(Number(p.markup))) p.markup = 0;
+    if (p.strip == null || !isFinite(Number(p.strip))) p.strip = 10;
+    if (!p.date) p.date = WIRE_PRICE_DATE;
+    return p;
+  }
+  /* цена провода: из проекта, иначе из встроенного прайса; используется и в wireSummary() */
+  function wireUnitPrice(mm2) {
+    var p = null;
+    try { p = pricing(); } catch (e) { }
+    var v = p && p.wire ? p.wire[String(mm2)] : null;
+    if (v != null && v !== '' && isFinite(Number(v))) return Number(v);
+    return wirePrice(mm2);
+  }
+  function matUnitPrice(matId) {
+    var p = null;
+    try { p = pricing(); } catch (e) { }
+    var v = p && p.mat ? p.mat[matId] : null;
+    return (v != null && v !== '' && isFinite(Number(v))) ? Number(v) : 0;
+  }
+  function compUnitPrice(type) {
+    var v = pricing().comp[type];
+    return (v != null && v !== '' && isFinite(Number(v))) ? Number(v) : 0;
+  }
+  function contactUnitPrice(type) {
+    var v = pricing().contact[type];
+    return (v != null && v !== '' && isFinite(Number(v))) ? Number(v) : 0;
+  }
+  function fmtMoney(n) { return fmtN(Number(n) || 0, 0) + ' ₽'; }
+  function isConnectorDef(def) { return !!(def && (def.face || def.cat === 'Соединитель')); }
+
+  /* ---------- BOM ---------- */
+  function connectorUsedPinCount(c) {
+    var def = LIB[c.type];
+    if (!def) return 0;
+    var used = {};
+    project.wires.forEach(function (w) {
+      if (w.a && w.a.c === c.id) used[w.a.p] = true;
+      if (w.b && w.b.c === c.id) used[w.b.p] = true;
     });
-    var compRows = Object.keys(byType).map(function (t) {
-      var list = byType[t];
-      return '<tr><td>' + esc(LIB[t].name) + '</td><td>' + list.length + '</td><td>' + esc(list.map(function (c) { return c.ref; }).join(', ')) + '</td></tr>';
-    }).join('');
-    var buyRows = sum.groups.map(function (g) {
-      return '<tr><td>' + gaugeLabel(g.gauge) + '</td><td><span class="legend-dot" style="' + dotStyle(g) + '"></span>' + esc(g.colorName) + '</td><td>' + g.count + '</td><td class="num">' + fmtN(g.meters, 2) + '</td><td class="num">' + fmtN(g.price, 1) + '</td><td class="num">' + fmtN(g.cost, 0) + '</td></tr>';
-    }).join('');
-    var wireRows = project.wires.map(function (w) {
-      return '<tr><td>' + esc(w.label || '—') + '</td><td>' + esc(wireEndLabel(w.a)) + ' → ' + esc(wireEndLabel(w.b)) + '</td><td><span class="legend-dot" style="' + dotStyle(w) + '"></span>' + esc(wireName(w)) + '</td><td>' + gaugeLabel(w.gauge) + '</td><td class="num">' + fmtN(wireLengthM(w), 2) + '</td></tr>';
-    }).join('') || '<tr><td colspan="5" class="spec-empty">нет проводов</td></tr>';
+    var n = 0;
+    def.pins.forEach(function (p) { if (used[p.id]) n++; });
+    return n;
+  }
+  function buildBom() {
+    var p = pricing();
+    var sum = wireSummary();
+    var byType = {}, order = [];
+    project.components.forEach(function (c) {
+      if (!byType[c.type]) { byType[c.type] = []; order.push(c.type); }
+      byType[c.type].push(c);
+    });
+    var items = [], compsTotal = 0, contactsTotal = 0;
+    order.forEach(function (t) {
+      var def = LIB[t] || { name: t, pins: [] }, list = byType[t], isConn = isConnectorDef(def);
+      var refs = list.map(function (c) { return c.ref || c.name || '—'; }).join(', ');
+      var unit = compUnitPrice(t), contacts = 0;
+      if (isConn) list.forEach(function (c) { contacts += connectorUsedPinCount(c); });
+      var cunit = isConn ? contactUnitPrice(t) : 0;
+      items.push({ kind: 'comp', type: t, name: def.name || t, count: list.length, refs: refs, isConn: isConn, contacts: contacts, unit: unit, cunit: cunit, cost: list.length * unit + contacts * cunit });
+      compsTotal += list.length * unit; contactsTotal += contacts * cunit;
+    });
+    items.sort(function (a, b) { return (b.isConn ? 1 : 0) - (a.isConn ? 1 : 0) || String(a.name).localeCompare(String(b.name)); });
 
     var hs = harnessStats();
-    var hTotal = 0;
-    hs.list.forEach(function (st) { hTotal += st.length; });
-    var bundleRows = hs.list.map(function (st, i) {
-      var bm = hMatById(st.mat);
-      return '<tr><td>Ж' + (i + 1) + '</td><td>' + esc(hBundleEndLabel(st, hBundleEnds(st).a)) + ' → ' + esc(hBundleEndLabel(st, hBundleEnds(st).b)) + '</td><td class="num">' + fmtN(st.length, 2) + '</td><td>' + st.count + '</td><td>' + (st.tube ? 'Ø' + st.tube : '—') + '</td><td>' + (bm ? '<b>' + esc(bm.name) + '</b>' : '—') + '</td></tr>';
-    }).join('');
-    /* сводка по материалам жгутов: сколько метров каждого материала */
-    var matAgg = {}, matOrder = [];
+    var matMap = {}, matOrder = [];
     hs.list.forEach(function (st) {
       var key = st.mat || '';
-      if (!matAgg[key]) { matAgg[key] = { len: 0, n: 0 }; matOrder.push(key); }
-      matAgg[key].len += st.length || 0; matAgg[key].n++;
+      if (!matMap[key]) { matMap[key] = { meters: 0, bundles: 0 }; matOrder.push(key); }
+      matMap[key].meters += st.length || 0; matMap[key].bundles++;
     });
-    var matRows = matOrder.map(function (key) {
-      var bm = key ? hMatById(key) : null;
-      return '<div class="kv"><span class="k">' + (bm ? esc(bm.name) : 'Без материала') + '</span><span class="v">' + fmtN(matAgg[key].len, 2) + ' м · жгутов: ' + matAgg[key].n + '</span></div>';
-    }).join('');
-    var harnessSection = hs.list.length ? section('Жгуты',
-      '<table class="spec-table"><tr><th>№</th><th>Участок</th><th class="num">м</th><th>Пров.</th><th>Труба</th><th>Материал</th></tr>' + bundleRows + '</table>' +
-      '<div class="kv" style="margin-top:6px"><span class="k">Всего жгутов</span><span class="v">' + fmtN(hTotal, 2) + ' м</span></div>' +
-      (matRows ? '<div style="margin-top:8px;font-size:10.5px;color:var(--dim)"><b>Материалы жгутов</b></div>' + matRows : '')) : '';
-
-    el.innerHTML =
-      section('Сводка',
-        '<div class="kv"><span class="k">Компонентов</span><span class="v">' + compCount + '</span></div>' +
-        '<div class="kv"><span class="k">Проводов</span><span class="v">' + wireCount + '</span></div>' +
-        '<div class="kv"><span class="k">Длина</span><span class="v">' + fmtN(sum.meters, 2) + ' м</span></div>' +
-        '<div class="kv"><span class="k">Материал</span><span class="v">' + fmtN(sum.cost, 0) + ' ₽</span></div>' +
-        '<div class="kv"><span class="k">С мин. заказом</span><span class="v">' + fmtN(sum.purchase, 0) + ' ₽</span></div>') +
-      section('Закупка провода', sum.groups.length ?
-        '<table class="spec-table"><tr><th>мм²</th><th>Цвет</th><th>Шт</th><th class="num">м</th><th class="num">₽/м</th><th class="num">₽</th></tr>' + buyRows + '</table>'
-        : '<div class="spec-empty">Нет проводов</div>') +
-      harnessSection +
-      section('Компоненты', compCount ?
-        '<table class="spec-table"><tr><th>Наименование</th><th>Кол-во</th><th>Позиции</th></tr>' + compRows + '</table>'
-        : '<div class="spec-empty">Пусто</div>') +
-      section('Перечень проводов',
-        '<table class="spec-table"><tr><th>№</th><th>Цепь</th><th>Цвет</th><th>мм²</th><th class="num">м</th></tr>' + wireRows + '</table>') +
-      '<div class="wire-note">ПВАМ: медь, ПВХ. Цены snabcable.ru от ' + WIRE_PRICE_DATE + ', с НДС; мин. заказ ' + (project.minOrder == null ? 5 : project.minOrder) + ' м.</div>' +
-      '<button class="btn ghost wide" id="btnCsv" style="margin-top:10px">Экспорт CSV</button>';
-    var bc = $('#btnCsv');
-    if (bc) bc.addEventListener('click', exportCsv);
+    var mats = matOrder.map(function (key) {
+      var m = key ? hMatById(key) : null;
+      var price = key ? matUnitPrice(key) : 0;
+      return { id: key, name: m ? m.name : 'Без материала', meters: matMap[key].meters, bundles: matMap[key].bundles, price: price, cost: matMap[key].meters * price };
+    });
+    var matsTotal = 0; mats.forEach(function (m) { matsTotal += m.cost; });
+    var wires = sum.groups.map(function (g) {
+      return { gauge: g.gauge, colorName: g.colorName, color: g.color, color2: g.color2, count: g.count, meters: g.meters, price: g.price, cost: g.cost };
+    });
+    var subtotal = compsTotal + contactsTotal + sum.cost + matsTotal;
+    var markupPct = Number(p.markup) || 0;
+    var markup = subtotal * markupPct / 100;
+    return {
+      comps: items, contactsTotal: contactsTotal, compsTotal: compsTotal + contactsTotal,
+      wires: wires, wiresTotal: sum.cost, wiresPurchase: sum.purchase, wiresMeters: sum.meters,
+      mats: mats, matsTotal: matsTotal, bundles: hs.list.length,
+      subtotal: subtotal, markupPct: markupPct, markup: markup, total: subtotal + markup,
+      minOrder: project.minOrder == null ? 5 : project.minOrder
+    };
   }
-  function exportCsv() {
-    var rows = [];
-    var sum = wireSummary();
-    rows.push(['№', 'От', 'До', 'Сечение', 'Цвет', 'Марка', 'Длина, м', 'Цена, руб/м', 'Стоимость, руб']);
-    project.wires.forEach(function (w) {
-      var len = wireLengthM(w), price = wirePrice(w.gauge);
-      rows.push([w.label || '', wireEndLabel(w.a), wireEndLabel(w.b), w.gauge, wireName(w), 'ПВАМ', len.toFixed(2), price.toFixed(2), (len * price).toFixed(2)]);
+
+  /* ---------- лист нарезки ---------- */
+  function buildCutList() {
+    var p = pricing();
+    var stripDefault = Math.max(0, Number(p.strip) || 0);
+    var rows = project.wires.map(function (w, i) {
+      function stripOf(ep) { return (ep && ep.c) ? stripDefault : 0; }
+      return {
+        n: i + 1, label: w.label || ('W' + (i + 1)), from: wireEndLabel(w.a), to: wireEndLabel(w.b),
+        gauge: w.gauge, colorName: wireName(w), color: w.color, color2: w.color2 || null,
+        len: wireLengthM(w), stripA: stripOf(w.a), stripB: stripOf(w.b), wireId: w.id
+      };
     });
+    var agg = {};
+    rows.forEach(function (r) { var k = String(r.gauge); if (!agg[k]) agg[k] = { gauge: r.gauge, count: 0, meters: 0 }; agg[k].count++; agg[k].meters += r.len; });
+    var gauges = Object.keys(agg).map(function (k) { return agg[k]; }).sort(function (a, b) { return a.gauge - b.gauge; });
+    var totalM = 0; rows.forEach(function (r) { totalM += r.len; });
+    return { rows: rows, gauges: gauges, totalM: totalM, strip: stripDefault };
+  }
+
+  /* ---------- расширенные проверки (DRC) ---------- */
+  function productionChecks(items) {
+    var badEnd = 0, badEndId = null, selfLoop = 0, selfLoopId = null, zeroLen = 0, zeroLenId = null;
+    var badGaugeEnd = 0, badGaugeName = '', badGaugeId = null, noLabel = 0;
+    project.wires.forEach(function (w) {
+      function endOk(ep) {
+        if (!ep) return false;
+        if (ep.w) return !!wireById(ep.w);
+        if (!ep.c) return false;
+        var c = compById(ep.c);
+        return !!(c && findPin(c, ep.p));
+      }
+      if (!endOk(w.a) || !endOk(w.b)) { badEnd++; if (!badEndId) badEndId = w.id; }
+      if (w.a && w.b && w.a.c && w.a.c === w.b.c && w.a.p === w.b.p) { selfLoop++; if (!selfLoopId) selfLoopId = w.id; }
+      if (wireLengthM(w) < 0.001) { zeroLen++; if (!zeroLenId) zeroLenId = w.id; }
+      ['a', 'b'].forEach(function (side) {
+        var ep = w[side]; if (!ep || !ep.c) return;
+        var c = compById(ep.c); if (!c) return;
+        var def = LIB[c.type]; if (!def) return;
+        var gmin = def.gaugeMin != null ? def.gaugeMin : null, gmax = def.gaugeMax != null ? def.gaugeMax : null;
+        if (gmin == null || gmax == null) return;
+        if (w.gauge < gmin - 1e-9 || w.gauge > gmax + 1e-9) {
+          badGaugeEnd++;
+          if (!badGaugeId) { badGaugeId = w.id; badGaugeName = (c.ref || c.name) + ':' + ep.p + ' · ' + gaugeLabel(w.gauge) + ', допустимо ' + String(gmin).replace('.', ',') + '–' + String(gmax).replace('.', ',') + ' мм²'; }
+        }
+      });
+      if (!w.label) noLabel++;
+    });
+    if (badEnd) items.push({ lvl: 'bad', msg: 'Проводов с несуществующим контактом: <b>' + badEnd + '</b>', tid: badEndId });
+    if (selfLoop) items.push({ lvl: 'bad', msg: 'Провод подключён сам к себе: <b>' + selfLoop + '</b>', tid: selfLoopId });
+    if (badGaugeEnd) items.push({ lvl: 'bad', msg: 'Сечение провода вне диапазона контакта разъёма: <b>' + badGaugeEnd + '</b> (напр. ' + esc(badGaugeName) + ')', tid: badGaugeId });
+    if (zeroLen) items.push({ lvl: 'warn', msg: 'Проводов нулевой длины: <b>' + zeroLen + '</b>', tid: zeroLenId });
+    if (noLabel) items.push({ lvl: 'warn', msg: 'Проводов без метки: <b>' + noLabel + '</b>', tid: null });
+
+    var hs = harnessStats();
+    if (hs.list.length) {
+      var noWires = 0, noWiresId = null, noPrice = 0, noPriceId = null, noMat = 0, noMatId = null, withMat = 0;
+      var fitBad = 0, fitBadText = '', fitBadId = null;
+      var bdFit = harnessBraidData();
+      hs.list.forEach(function (st) {
+        if (!st.count) { noWires++; if (!noWiresId) noWiresId = st.id; }
+        if (st.mat) {
+          withMat++; if (!(matUnitPrice(st.mat) > 0)) { noPrice++; if (!noPriceId) noPriceId = st.id; }
+          var dFit = bundlePackOuterD(st, bdFit);
+          if (dFit > 0) {
+            var ft = hMatFit(st.mat, dFit);
+            if (!ft.ok) {
+              fitBad++;
+              if (!fitBadId) { fitBadId = st.id; fitBadText = ((hMatById(st.mat) || {}).name || st.mat) + ' · ' + ft.text; }
+            }
+          }
+        }
+        else { noMat++; if (!noMatId) noMatId = st.id; }
+      });
+      if (noWires) items.push({ lvl: 'warn', msg: 'Жгутов без проводов: <b>' + noWires + '</b>', tid: noWiresId, view: 'harness' });
+      if (withMat && noMat) items.push({ lvl: 'warn', msg: 'Жгутов без материала: <b>' + noMat + '</b> (материал назначен у ' + withMat + ' — у остальных нет)', tid: noMatId, view: 'harness' });
+      if (noPrice) items.push({ lvl: 'warn', msg: 'Не задана цена материала жгутов: <b>' + noPrice + '</b> — в BOM нулевая сумма', tid: noPriceId, view: 'harness' });
+      if (fitBad) items.push({ lvl: 'warn', msg: 'Материал жгута не подходит по диаметру пучка: <b>' + fitBad + '</b> (напр. ' + esc(fitBadText) + ') — подберите типоразмер в свойствах жгута', tid: fitBadId, view: 'harness' });
+      if (withMat && braidCfg().show) items.push({ lvl: 'warn', msg: 'Материал жгутов назначен (' + withMat + '), но включено «Показывать плетение» — на канве материал не виден', tid: null, view: 'harness' });
+    }
+
+    var noPriceW = 0;
+    project.wires.forEach(function (w) { if (!(wireUnitPrice(w.gauge) > 0)) noPriceW++; });
+    if (noPriceW) items.push({ lvl: 'warn', msg: 'Не задана цена провода: <b>' + noPriceW + ' пров.</b> — задайте в «Ценах»', tid: null });
+
+    var seen = {}, noCompPrice = 0;
+    project.components.forEach(function (c) {
+      if (seen[c.type]) return; seen[c.type] = true;
+      var def = LIB[c.type]; if (!def) return;
+      if (!(compUnitPrice(c.type) > 0) && !(isConnectorDef(def) && contactUnitPrice(c.type) > 0)) noCompPrice++;
+    });
+    if (noCompPrice) items.push({ lvl: 'warn', msg: 'Комплектующих без цены: <b>' + noCompPrice + '</b> — итог BOM неполный', tid: null });
+  }
+
+  /* ---------- CSV-экспорт: спецификация + жгуты + нарезка ---------- */
+  function csvLine(arr) { return arr.map(function (c) { return '"' + String(c == null ? '' : c).replace(/"/g, '""') + '"'; }).join(';'); }
+  function exportCsv() {
+    var bom = buildBom();
+    var rows = [];
+    rows.push(['SportWire Studio · спецификация']);
+    rows.push(['Проект', String(canonicalProject().title || ''), 'Дата', String(canonicalProject().date || ''), 'Автор', String(canonicalProject().author || '')]);
     rows.push([]);
-    rows.push(['Итого', '', '', '', '', '', sum.meters.toFixed(2), '', sum.cost.toFixed(2)]);
-    rows.push(['С учётом мин. заказа', '', '', '', '', '', '', '', sum.purchase.toFixed(2)]);
-    /* жгуты и их материалы */
+    rows.push(['№', 'Наименование', 'Кол-во', 'Ед.', 'Цена, руб', 'Сумма, руб']);
+    var n = 0;
+    if (bom.comps.length) {
+      rows.push(['Комплектующие и контакты']);
+      bom.comps.forEach(function (it) {
+        n++;
+        rows.push([n, it.name + ' — корпус/устройство', it.count, 'шт', it.unit ? it.unit.toFixed(2) : '', (it.count * it.unit).toFixed(2)]);
+        if (it.isConn && it.contacts) {
+          n++;
+          rows.push([n, 'Контакты · ' + it.name + ' (по занятым пинам)', it.contacts, 'шт', it.cunit ? it.cunit.toFixed(2) : '', (it.contacts * it.cunit).toFixed(2)]);
+        }
+      });
+    }
+    if (bom.wires.length) {
+      rows.push(['Провод ПВАМ (медь, ПВХ)']);
+      bom.wires.forEach(function (g) {
+        n++;
+        rows.push([n, 'Провод ' + gaugeLabel(g.gauge) + ' · ' + g.colorName, g.meters.toFixed(2), 'м', g.price.toFixed(2), g.cost.toFixed(2)]);
+      });
+    }
+    if (bom.mats.length) {
+      rows.push(['Материалы жгутов']);
+      bom.mats.forEach(function (m) { n++; rows.push([n, m.name, m.meters.toFixed(2), 'м', m.price.toFixed(2), m.cost.toFixed(2)]); });
+    }
+    rows.push(['', 'Итого комплектующие и контакты', '', '', '', bom.compsTotal.toFixed(2)]);
+    rows.push(['', 'Итого провод (по фактическому метражу)', '', '', '', bom.wiresTotal.toFixed(2)]);
+    rows.push(['', 'Итого материалы жгутов', '', '', '', bom.matsTotal.toFixed(2)]);
+    rows.push(['', 'Наценка, %', bom.markupPct, '', '', bom.markup.toFixed(2)]);
+    rows.push(['', 'ВСЕГО', '', '', '', bom.total.toFixed(2)]);
+    rows.push(['', 'Провод с учётом мин. заказа (' + bom.minOrder + ' м на позицию)', '', '', '', bom.wiresPurchase.toFixed(2)]);
+
+    /* жгуты */
     var hsCsv = harnessStats();
     if (hsCsv.list.length) {
       rows.push([]);
       rows.push(['Жгуты']);
-      rows.push(['№', 'От', 'До', 'Длина, м', 'Проводов', 'Труба, мм', 'Материал']);
+      rows.push(['№', 'От', 'До', 'Длина, м', 'Проводов', 'Труба, мм', 'Материал', 'Цена материала, руб/м', 'Сумма материала, руб']);
       var matAgg = {}, matOrder = [];
       hsCsv.list.forEach(function (st, i) {
         var bm = hMatById(st.mat);
         var ends = hBundleEnds(st);
-        rows.push(['Ж' + (i + 1), hBundleEndLabel(st, ends.a), hBundleEndLabel(st, ends.b), (st.length || 0).toFixed(2), st.count, st.tube || '', bm ? bm.name : '']);
+        var mp = bm ? matUnitPrice(bm.id) : 0;
+        rows.push(['Ж' + (i + 1), hBundleEndLabel(st, ends.a), hBundleEndLabel(st, ends.b), (st.length || 0).toFixed(2), st.count, st.tube || '', bm ? bm.name : '', mp ? mp.toFixed(2) : '', mp ? ((st.length || 0) * mp).toFixed(2) : '']);
         var key = st.mat || '';
         if (!matAgg[key]) { matAgg[key] = { len: 0, n: 0 }; matOrder.push(key); }
         matAgg[key].len += st.length || 0; matAgg[key].n++;
       });
       var hTot = 0; hsCsv.list.forEach(function (st) { hTot += st.length || 0; });
-      rows.push(['Итого жгутов', '', '', hTot.toFixed(2), '', '', '']);
-      rows.push([]);
-      rows.push(['Материалы жгутов']);
-      rows.push(['Материал', 'Длина, м', 'Жгутов']);
-      matOrder.forEach(function (key) { var bm = key ? hMatById(key) : null; rows.push([bm ? bm.name : 'Без материала', matAgg[key].len.toFixed(2), matAgg[key].n]); });
+      rows.push(['Итого жгутов', '', '', hTot.toFixed(2), '', '', '', '', '']);
+      matOrder.forEach(function (key) {
+        var bm = key ? hMatById(key) : null;
+        rows.push([bm ? bm.name : 'Без материала', 'жгутов: ' + matAgg[key].n, '', matAgg[key].len.toFixed(2), '', '', '', '', '']);
+      });
     }
-    var csv = rows.map(function (r) { return r.map(function (c) { return '"' + String(c).replace(/"/g, '""') + '"'; }).join(';'); }).join('\r\n');
-    saveFile(projName() + '_спецификация.csv', '\uFEFF' + csv, 2);
+
+    /* перечень проводов */
+    rows.push([]);
+    rows.push(['Перечень проводов']);
+    rows.push(['№', 'Метка', 'От', 'До', 'Сечение', 'Цвет', 'Марка', 'Длина, м', 'Цена, руб/м', 'Стоимость, руб']);
+    project.wires.forEach(function (w, i) {
+      var len = wireLengthM(w), price = wireUnitPrice(w.gauge);
+      rows.push([i + 1, w.label || '', wireEndLabel(w.a), wireEndLabel(w.b), w.gauge, wireName(w), 'ПВАМ', len.toFixed(2), price.toFixed(2), (len * price).toFixed(2)]);
+    });
+
+    /* лист нарезки */
+    var cl = buildCutList();
+    if (cl.rows.length) {
+      rows.push([]);
+      rows.push(['Лист нарезки проводов']);
+      rows.push(['№', 'Метка', 'От', 'До', 'мм²', 'Цвет', 'Длина, м', 'Зачистка A, мм', 'Зачистка B, мм']);
+      cl.rows.forEach(function (r) { rows.push([r.n, r.label, r.from, r.to, r.gauge, r.colorName, r.len.toFixed(2), r.stripA, r.stripB]); });
+      rows.push(['', 'Итого', '', '', '', '', cl.totalM.toFixed(2), '', '']);
+      cl.gauges.forEach(function (g) { rows.push(['', gaugeLabel(g.gauge), g.count + ' шт', '', '', '', g.meters.toFixed(2), '', '']); });
+    }
+    saveFile(projName() + '_спецификация.csv', '\uFEFF' + rows.map(csvLine).join('\r\n'), 2);
   }
+  function exportCutCsv() {
+    var cl = buildCutList();
+    if (!cl.rows.length) { toast('Нет проводов для нарезки', 'err'); return; }
+    var rows = [];
+    rows.push(['SportWire Studio · лист нарезки проводов']);
+    rows.push(['Проект', String(canonicalProject().title || ''), 'Дата', String(canonicalProject().date || '')]);
+    rows.push([]);
+    rows.push(['№', 'Метка', 'От', 'До', 'мм²', 'Цвет', 'Длина, м', 'Зачистка A, мм', 'Зачистка B, мм']);
+    cl.rows.forEach(function (r) { rows.push([r.n, r.label, r.from, r.to, r.gauge, r.colorName, r.len.toFixed(2), r.stripA, r.stripB]); });
+    rows.push(['', 'Итого', '', '', '', '', cl.totalM.toFixed(2), '', '']);
+    cl.gauges.forEach(function (g) { rows.push(['', gaugeLabel(g.gauge), g.count + ' шт', '', '', '', g.meters.toFixed(2), '', '']); });
+    saveFile(projName() + '_нарезка.csv', '\uFEFF' + rows.map(csvLine).join('\r\n'), 2);
+  }
+
+  /* ---------- вкладка «Спецификация» (BOM 2.0) ---------- */
+  function renderSpec() {
+    var el = $('#inspector');
+    var bom = buildBom();
+    var sum = wireSummary();
+    var hs = harnessStats();
+    var p = pricing();
+    var compCount = project.components.length, wireCount = project.wires.length;
+
+    var compRows = bom.comps.map(function (it, i) {
+      var h = '<tr><td>' + (i + 1) + '</td><td><b>' + esc(it.name) + '</b><div class="spec-sub">' + esc(it.refs) + '</div></td><td class="num">' + it.count + '</td><td class="num">' + (it.unit ? fmtN(it.unit, 0) : '—') + '</td><td class="num">' + (it.unit ? fmtN(it.count * it.unit, 0) : '—') + '</td></tr>';
+      if (it.isConn && it.contacts) {
+        h += '<tr><td></td><td><span class="spec-sub">· контакты для ' + esc(it.name) + '</span></td><td class="num">' + it.contacts + '</td><td class="num">' + (it.cunit ? fmtN(it.cunit, 0) : '—') + '</td><td class="num">' + (it.cunit ? fmtN(it.contacts * it.cunit, 0) : '—') + '</td></tr>';
+      }
+      return h;
+    }).join('') || '<tr><td colspan="5" class="spec-empty">Нет компонентов</td></tr>';
+
+    var buyRows = sum.groups.map(function (g) {
+      return '<tr><td>' + gaugeLabel(g.gauge) + '</td><td><span class="legend-dot" style="' + dotStyle(g) + '"></span>' + esc(g.colorName) + '</td><td>' + g.count + '</td><td class="num">' + fmtN(g.meters, 2) + '</td><td class="num">' + fmtN(g.price, 2) + '</td><td class="num">' + fmtN(g.cost, 0) + '</td></tr>';
+    }).join('');
+
+    var hTotal = 0;
+    hs.list.forEach(function (st) { hTotal += st.length; });
+    var bundleRows = hs.list.map(function (st, i) {
+      var bm = hMatById(st.mat);
+      var mp = bm ? matUnitPrice(bm.id) : 0;
+      return '<tr><td>Ж' + (i + 1) + '</td><td>' + esc(hBundleEndLabel(st, hBundleEnds(st).a)) + ' → ' + esc(hBundleEndLabel(st, hBundleEnds(st).b)) + '</td><td class="num">' + fmtN(st.length, 2) + '</td><td>' + st.count + '</td><td>' + (bm ? '<b>' + esc(bm.name) + '</b>' : '—') + '</td><td class="num">' + (mp ? fmtN(st.length * mp, 0) : '—') + '</td></tr>';
+    }).join('');
+    var matRows = bom.mats.filter(function (m) { return m.id; }).map(function (m) {
+      return '<tr><td>' + esc(m.name) + '</td><td class="num">' + fmtN(m.meters, 2) + '</td><td class="num">' + (m.price ? fmtN(m.price, 2) : '—') + '</td><td class="num">' + (m.price ? fmtN(m.cost, 0) : '—') + '</td></tr>';
+    }).join('');
+    var harnessSection = hs.list.length ? section('Жгуты',
+      '<table class="spec-table"><tr><th>№</th><th>Участок</th><th class="num">м</th><th>Пров.</th><th>Материал</th><th class="num">₽</th></tr>' + bundleRows + '</table>' +
+      '<div class="kv" style="margin-top:6px"><span class="k">Всего жгутов</span><span class="v">' + fmtN(hTotal, 2) + ' м · ' + hs.list.length + ' шт</span></div>' +
+      (matRows ? '<div class="spec-head">Материалы жгутов</div><table class="spec-table"><tr><th>Материал</th><th class="num">м</th><th class="num">₽/м</th><th class="num">₽</th></tr>' + matRows + '</table>' : '')) : '';
+
+    var wireRows = project.wires.map(function (w) {
+      return '<tr><td>' + esc(w.label || '—') + '</td><td>' + esc(wireEndLabel(w.a)) + ' → ' + esc(wireEndLabel(w.b)) + '</td><td><span class="legend-dot" style="' + dotStyle(w) + '"></span>' + esc(wireName(w)) + '</td><td>' + gaugeLabel(w.gauge) + '</td><td class="num">' + fmtN(wireLengthM(w), 2) + '</td></tr>';
+    }).join('') || '<tr><td colspan="5" class="spec-empty">нет проводов</td></tr>';
+
+    var pageHtml = section('Итог по спецификации',
+      '<div class="kv"><span class="k">Комплектующие и контакты</span><span class="v">' + fmtMoney(bom.compsTotal) + '</span></div>' +
+      '<div class="kv"><span class="k">Провод (по метражу)</span><span class="v">' + fmtMoney(bom.wiresTotal) + '</span></div>' +
+      '<div class="kv"><span class="k">Материалы жгутов</span><span class="v">' + fmtMoney(bom.matsTotal) + '</span></div>' +
+      (bom.markupPct ? '<div class="kv"><span class="k">Наценка ' + fmtN(bom.markupPct, 0) + ' %</span><span class="v">' + fmtMoney(bom.markup) + '</span></div>' : '') +
+      '<div class="kv spec-total"><span class="k">Итого</span><span class="v">' + fmtMoney(bom.total) + '</span></div>' +
+      (bom.wiresPurchase > bom.wiresTotal + 0.5 ? '<div class="spec-note">Провод с учётом мин. заказа (' + fmtN(bom.minOrder, 0) + ' м на позицию): ' + fmtMoney(bom.wiresPurchase) + ' — итог вырастет на ' + fmtMoney(bom.wiresPurchase - bom.wiresTotal) + '</div>' : '') +
+      '<div class="spec-note">Проводов: ' + wireCount + ' · ' + fmtN(bom.wiresMeters, 2) + ' м · жгутов: ' + hs.list.length + ' · компонентов: ' + compCount + '</div>') +
+      section('Комплектующие (BOM)',
+        '<table class="spec-table"><tr><th>№</th><th>Наименование</th><th class="num">Кол.</th><th class="num">Цена</th><th class="num">Сумма</th></tr>' + compRows + '</table>' +
+        (bom.comps.length ? '<div class="spec-note">Цена корпуса — за штуку; контакты считаются по числу занятых пинов разъёма. Цены задаются в «Цены и наценка».</div>' : '')) +
+      section('Закупка провода', sum.groups.length ?
+        '<table class="spec-table"><tr><th>мм²</th><th>Цвет</th><th>Шт</th><th class="num">м</th><th class="num">₽/м</th><th class="num">₽</th></tr>' + buyRows + '</table>'
+        : '<div class="spec-empty">Нет проводов</div>') +
+      harnessSection +
+      section('Перечень проводов',
+        '<table class="spec-table"><tr><th>№</th><th>Цепь</th><th>Цвет</th><th>мм²</th><th class="num">м</th></tr>' + wireRows + '</table>') +
+      '<div class="wire-note">ПВАМ: медь, ПВХ. Базовые цены — snabcable.ru от ' + esc(WIRE_PRICE_DATE) + ', с НДС; мин. заказ ' + (project.minOrder == null ? 5 : project.minOrder) + ' м. Текущий прайс проекта: ' + esc(p.date) + '. Длины проводов — с запасом ' + (project.margin == null ? 15 : project.margin) + ' %.</div>' +
+      '<div class="prod-actions">' +
+        '<button class="btn primary" id="btnPack" type="button">PDF-пакет…</button>' +
+        '<button class="btn ghost" id="btnPrices" type="button">Цены и наценка</button>' +
+        '<button class="btn ghost" id="btnCsv" type="button">Экспорт CSV</button>' +
+      '</div>' +
+      '<button class="btn ghost wide" id="btnImportW" type="button" style="margin-top:6px">Импорт проводов из CSV / Excel…</button>';
+    el.innerHTML = pageHtml;
+    var bc = $('#btnCsv'); if (bc) bc.addEventListener('click', exportCsv);
+    var bp = $('#btnPrices'); if (bp) bp.addEventListener('click', openPriceModal);
+    var bk = $('#btnPack'); if (bk) bk.addEventListener('click', openExportModal);
+    var bi = $('#btnImportW'); if (bi) bi.addEventListener('click', startImportPick);
+  }
+
+  /* ---------- вкладка «Нарезка» ---------- */
+  function renderCutList() {
+    var el = $('#inspector');
+    var cl = buildCutList();
+    var margin = project.margin == null ? 15 : project.margin;
+    var rows = cl.rows.map(function (r) {
+      return '<tr><td>' + r.n + '</td><td><b>' + esc(r.label) + '</b></td><td>' + esc(r.from) + ' → ' + esc(r.to) + '</td><td>' + gaugeLabel(r.gauge) + '</td><td><span class="legend-dot" style="' + dotStyle(r) + '"></span>' + esc(r.colorName) + '</td><td class="num">' + fmtN(r.len, 2) + '</td><td class="num">' + (r.stripA || r.stripB ? r.stripA + ' / ' + r.stripB : '—') + '</td></tr>';
+    }).join('') || '<tr><td colspan="7" class="spec-empty">Нет проводов</td></tr>';
+    var gRows = cl.gauges.map(function (g) { return '<div class="kv"><span class="k">' + gaugeLabel(g.gauge) + '</span><span class="v">' + g.count + ' шт · ' + fmtN(g.meters, 2) + ' м</span></div>'; }).join('');
+    el.innerHTML =
+      section('Лист нарезки',
+        '<div class="kv"><span class="k">Проводов</span><span class="v">' + cl.rows.length + '</span></div>' +
+        '<div class="kv"><span class="k">Суммарная длина</span><span class="v">' + fmtN(cl.totalM, 2) + ' м</span></div>' +
+        '<div class="kv"><span class="k">Запас на провод</span><span class="v">' + fmtN(margin, 0) + ' % (учтён в длине)</span></div>' +
+        '<div class="kv"><span class="k">Зачистка</span><span class="v">' + fmtN(cl.strip, 0) + ' мм на сторону</span></div>' +
+        '<div class="spec-note">Длины рассчитаны по трассе провода (или по плетению) с запасом. Зачистка — только у концов, приходящих в контакты компонентов.</div>') +
+      section('Провода к нарезке',
+        '<table class="spec-table"><tr><th>№</th><th>Метка</th><th>Цепь</th><th>мм²</th><th>Цвет</th><th class="num">Длина, м</th><th class="num">Зачистка A/B, мм</th></tr>' + rows + '</table>') +
+      (gRows ? section('Сводка по сечениям', gRows) : '') +
+      '<div class="prod-actions">' +
+        '<button class="btn primary" id="btnCutPack" type="button">PDF-пакет…</button>' +
+        '<button class="btn ghost" id="btnCutCsv" type="button">Экспорт CSV нарезки</button>' +
+      '</div>' +
+      '<div class="wire-note">Зачистку и запас можно изменить в «Цены и наценка».</div>';
+    var bc = $('#btnCutCsv'); if (bc) bc.addEventListener('click', exportCutCsv);
+    var bk = $('#btnCutPack'); if (bk) bk.addEventListener('click', openExportModal);
+  }
+
+  /* ---------- окно «Цены и наценка» ---------- */
+  function openPriceModal() {
+    var dlg = document.getElementById('priceModal');
+    if (!dlg) return;
+    renderPriceModal();
+    dlg.hidden = false;
+  }
+  function closePriceModal() {
+    var dlg = document.getElementById('priceModal');
+    if (dlg) dlg.hidden = true;
+    if (state.rightTab === 'spec') renderSpec();
+    if (state.rightTab === 'cutlist') renderCutList();
+    renderStatus();
+  }
+  function renderPriceModal() {
+    var p = pricing();
+    var body = document.getElementById('priceBody');
+    if (!body) return;
+    var used = {};
+    project.components.forEach(function (c) { used[c.type] = true; });
+    var typeKeys = Object.keys(used);
+    var html = '';
+    html += '<div class="st-section"><div class="st-section-title">Общие</div><div class="row3">' +
+      '<div class="field"><label>Наценка, %</label><input class="input" type="number" min="0" step="5" data-price="markup" value="' + esc(p.markup) + '"></div>' +
+      '<div class="field"><label>Зачистка, мм/сторона</label><input class="input" type="number" min="0" step="1" data-price="strip" value="' + esc(p.strip) + '"></div>' +
+      '<div class="field"><label>Дата прайса</label><input class="input" data-price="date" value="' + esc(p.date) + '"></div></div></div>';
+    html += '<div class="st-section"><div class="st-section-title">Провод ПВАМ · ₽/м (пусто — встроенный прайс)</div>';
+    GAUGES.forEach(function (g) {
+      var v = p.wire[String(g)];
+      html += '<div class="pr-row"><span>' + gaugeLabel(g) + '</span><input class="input" type="number" min="0" step="0.1" data-price="wire" data-key="' + g + '" value="' + esc(v != null ? v : '') + '" placeholder="' + esc(wirePrice(g)) + '"></div>';
+    });
+    html += '</div>';
+    html += '<div class="st-section"><div class="st-section-title">Материалы жгутов · ₽/м</div>';
+    HARNESS_MATERIALS.forEach(function (m) {
+      var v = p.mat[m.id];
+      html += '<div class="pr-row"><span>' + esc(m.name) + '</span><input class="input" type="number" min="0" step="1" data-price="mat" data-key="' + esc(m.id) + '" value="' + esc(v != null ? v : '') + '" placeholder="0"></div>';
+    });
+    html += '</div>';
+    if (typeKeys.length) {
+      html += '<div class="st-section"><div class="st-section-title">Комплектующие · ₽/шт</div>';
+      typeKeys.forEach(function (t) {
+        var def = LIB[t]; if (!def) return;
+        var conn = isConnectorDef(def);
+        var vc = p.comp[t], vk = p.contact[t];
+        html += '<div class="pr-row"><span>' + esc(def.name) + (conn ? ' <i>· корпус</i>' : '') + '</span><input class="input" type="number" min="0" step="1" data-price="comp" data-key="' + esc(t) + '" value="' + esc(vc != null ? vc : '') + '" placeholder="0"></div>';
+        if (conn) html += '<div class="pr-row pr-sub"><span>· контакты (по числу занятых пинов)</span><input class="input" type="number" min="0" step="1" data-price="contact" data-key="' + esc(t) + '" value="' + esc(vk != null ? vk : '') + '" placeholder="0"></div>';
+      });
+      html += '</div>';
+    } else {
+      html += '<div class="st-section"><div class="spec-empty">В проекте нет компонентов — цены комплектующих появятся после их добавления.</div></div>';
+    }
+    body.innerHTML = html;
+  }
+  function resetPrices() {
+    var root = canonicalProject();
+    delete root.pricing;
+    renderPriceModal();
+    projectDirty = true; scheduleAutosave();
+    toast('Цены сброшены к встроенному прайсу', 'ok');
+  }
+  (function bindPriceUi() {
+    var dlg = document.getElementById('priceModal');
+    if (!dlg) return;
+    dlg.addEventListener('click', function (e) {
+      if (e.target === dlg || (e.target.closest && e.target.closest('#priceClose,#priceDone'))) closePriceModal();
+      if (e.target.closest && e.target.closest('#priceReset')) resetPrices();
+    });
+    var body = document.getElementById('priceBody');
+    if (body) body.addEventListener('input', function (e) {
+      var t = e.target;
+      if (!t || !t.dataset || !t.dataset.price) return;
+      var p = pricing(), kind = t.dataset.price, k = t.dataset.key;
+      var v = parseFloat(String(t.value).replace(',', '.'));
+      if (kind === 'markup' || kind === 'strip') p[kind] = isFinite(v) ? Math.max(0, v) : 0;
+      else if (kind === 'date') p.date = t.value || WIRE_PRICE_DATE;
+      else if (kind === 'wire') { if (t.value === '') delete p.wire[k]; else p.wire[k] = isFinite(v) ? v : 0; }
+      else if (kind === 'mat') { if (t.value === '') delete p.mat[k]; else p.mat[k] = isFinite(v) ? Math.max(0, v) : 0; }
+      else if (kind === 'comp') { if (t.value === '') delete p.comp[k]; else p.comp[k] = isFinite(v) ? Math.max(0, v) : 0; }
+      else if (kind === 'contact') { if (t.value === '') delete p.contact[k]; else p.contact[k] = isFinite(v) ? Math.max(0, v) : 0; }
+      projectDirty = true; scheduleAutosave();
+    });
+  })();
+
+  /* ---------- PDF-пакет: A4 альбомная, титульный блок, выбор листов ---------- */
+  var PDF_W = 1188, PDF_H = 840, PDF_M = 30;
+  function exportOpts() {
+    var root = canonicalProject();
+    if (!root.exportOpts || typeof root.exportOpts !== 'object') root.exportOpts = {};
+    var o = root.exportOpts;
+    if (o.current == null) o.current = false;
+    if (o.harness == null) o.harness = true;
+    if (o.spec == null) o.spec = true;
+    if (o.cutlist == null) o.cutlist = true;
+    if (o.checklist == null) o.checklist = true;
+    if (o.titleBlock == null) o.titleBlock = true;
+    if (o.formboard == null) o.formboard = true;
+    return o;
+  }
+  function pdfContentBox(hasTB) {
+    var top = PDF_M + 36;
+    var bottom = hasTB ? (PDF_H - PDF_M - 66 - 8) : (PDF_H - PDF_M - 6);
+    return { x: PDF_M, y: top, w: PDF_W - 2 * PDF_M, h: bottom - top };
+  }
+  function pdfNum(v) { v = Number(v) || 0; return fmtN(v, Math.abs(v - Math.round(v)) > 0.005 ? 2 : 0); }
+  function pdfTitleBlock(pageNo, pageCount, o) {
+    var root = canonicalProject();
+    var y = PDF_H - PDF_M - 66, h = 66, x = PDF_M, w = PDF_W - PDF_M * 2;
+    var c1 = x + 470, c2 = c1 + 230, c3 = c2 + 120, c4 = c3 + 130;
+    var s = '<g>';
+    s += '<rect x="' + x + '" y="' + y + '" width="' + w + '" height="' + h + '" fill="#ffffff" stroke="#1a1f26" stroke-width="1.4"/>';
+    s += '<line x1="' + c1 + '" y1="' + y + '" x2="' + c1 + '" y2="' + (y + h) + '" stroke="#1a1f26" stroke-width="1"/>';
+    s += '<line x1="' + c2 + '" y1="' + y + '" x2="' + c2 + '" y2="' + (y + h) + '" stroke="#1a1f26" stroke-width="1"/>';
+    s += '<line x1="' + c3 + '" y1="' + y + '" x2="' + c3 + '" y2="' + (y + h) + '" stroke="#1a1f26" stroke-width="1"/>';
+    s += '<line x1="' + c4 + '" y1="' + y + '" x2="' + c4 + '" y2="' + (y + h) + '" stroke="#1a1f26" stroke-width="1"/>';
+    s += '<line x1="' + c2 + '" y1="' + (y + h / 2) + '" x2="' + (x + w) + '" y2="' + (y + h / 2) + '" stroke="#1a1f26" stroke-width=".7"/>';
+    s += '<text x="' + (x + 12) + '" y="' + (y + 17) + '" font-size="7.4" fill="#5a6570">ПРОЕКТ / ИЗДЕЛИЕ</text>';
+    s += '<text x="' + (x + 12) + '" y="' + (y + 34) + '" font-size="13" font-weight="700" fill="#11161c">' + esc(root.title || 'Без названия') + (root.car ? ' · ' + esc(root.car) : '') + '</text>';
+    s += '<text x="' + (x + 12) + '" y="' + (y + 49) + '" font-size="8.6" fill="#2a3138">' + esc(o.pageTitle || '') + '</text>';
+    var stamp = new Date().toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+    s += '<text x="' + (x + 12) + '" y="' + (y + 61) + '" font-size="7.2" fill="#7b8794">SportWire Studio v' + esc(APP_VERSION) + ' · сформировано ' + esc(stamp) + '</text>';
+    s += '<text x="' + (c1 + 8) + '" y="' + (y + 13) + '" font-size="7.4" fill="#5a6570">ОБОЗНАЧЕНИЕ</text>';
+    s += '<text x="' + (c1 + 8) + '" y="' + (y + 36) + '" font-size="10.5" font-weight="600" fill="#11161c">' + esc(root.code || projName()) + '</text>';
+    s += '<text x="' + (c2 + 8) + '" y="' + (y + 13) + '" font-size="7.4" fill="#5a6570">ЛИСТ</text>';
+    s += '<text x="' + (c2 + 8) + '" y="' + (y + 36) + '" font-size="13" font-weight="700" fill="#11161c">' + pageNo + ' / ' + pageCount + '</text>';
+    s += '<text x="' + (c3 + 8) + '" y="' + (y + 13) + '" font-size="7.4" fill="#5a6570">ДАТА</text>';
+    s += '<text x="' + (c3 + 8) + '" y="' + (y + 36) + '" font-size="9.5" fill="#11161c">' + esc(root.date || new Date().toLocaleDateString('ru-RU')) + '</text>';
+    s += '<text x="' + (c4 + 8) + '" y="' + (y + 13) + '" font-size="7.4" fill="#5a6570">АВТОР</text>';
+    s += '<text x="' + (c4 + 8) + '" y="' + (y + 36) + '" font-size="9.5" fill="#11161c">' + esc(root.author || '—') + '</text>';
+    s += '<text x="' + (c1 + 8) + '" y="' + (y + 50) + '" font-size="7.4" fill="#5a6570">МАСШТАБ / ЗАПАС</text>';
+    s += '<text x="' + (c1 + 8) + '" y="' + (y + 62) + '" font-size="8.4" fill="#11161c">' + String(root.scale == null ? 5 : root.scale).replace('.', ',') + ' мм/px · запас ' + fmtN(root.margin == null ? 15 : root.margin, 0) + ' %</text>';
+    s += '<text x="' + (c2 + 8) + '" y="' + (y + 50) + '" font-size="7.4" fill="#5a6570">СТАДИЯ</text>';
+    s += '<text x="' + (c2 + 8) + '" y="' + (y + 62) + '" font-size="8.4" fill="#11161c">' + esc(root.stage || 'Рабочая документация') + '</text>';
+    s += '</g>';
+    return s;
+  }
+  function pdfPage(o) {
+    var root = canonicalProject();
+    var s = '<svg class="pdf-sheet" xmlns="http://www.w3.org/2000/svg" width="' + PDF_W + '" height="' + PDF_H + '" viewBox="0 0 ' + PDF_W + ' ' + PDF_H + '">';
+    s += '<style>.pdf-sheet text{font-family:"Segoe UI",Inter,Arial,sans-serif}</style>';
+    s += '<rect width="' + PDF_W + '" height="' + PDF_H + '" fill="#ffffff"/>';
+    s += '<rect x="' + (PDF_M - 12) + '" y="' + (PDF_M - 12) + '" width="' + (PDF_W - (PDF_M - 12) * 2) + '" height="' + (PDF_H - (PDF_M - 12) * 2) + '" fill="none" stroke="#1a1f26" stroke-width="1"/>';
+    s += '<text x="' + PDF_M + '" y="' + (PDF_M + 15) + '" font-size="14" font-weight="700" fill="#11161c">' + esc(root.title || 'Без названия') + (root.car ? ' · ' + esc(root.car) : '') + '</text>';
+    s += '<text x="' + (PDF_W - PDF_M) + '" y="' + (PDF_M + 15) + '" text-anchor="end" font-size="10" fill="#4a5560">' + esc(o.title || '') + '</text>';
+    s += '<line x1="' + PDF_M + '" y1="' + (PDF_M + 25) + '" x2="' + (PDF_W - PDF_M) + '" y2="' + (PDF_M + 25) + '" stroke="#1a1f26" stroke-width=".8"/>';
+    var box = pdfContentBox(o.titleBlock !== false);
+    var content = o.embed
+      ? svgEmbed(o.embed, box.x, box.y, box.w, box.h)
+      : o.content || '';
+    s += content;
+    if (o.titleBlock !== false) s += pdfTitleBlock(o.pageNo || 1, o.pageCount || 1, o);
+    s += '</svg>';
+    return s;
+  }
+  function svgEmbed(inner, x, y, w, h) {
+    /* вложенный SVG сохраняет классы корня (.print-svg / .h-print): без них не применяются print-стили и фон листа становится чёрным */
+    var m = /<svg([^>]*)\bviewBox="([^"]+)"([^>]*)>([\s\S]*)<\/svg>\s*$/.exec(inner || '');
+    if (!m) return '';
+    var attrs = (m[1] || '') + ' ' + (m[3] || '');
+    var cm = /class="([^"]*)"/.exec(attrs);
+    var cls = cm ? cm[1] : 'print-svg';
+    return '<svg class="' + cls + '" x="' + x + '" y="' + y + '" width="' + w + '" height="' + h + '" viewBox="' + m[2] + '" preserveAspectRatio="xMidYMid meet">' + m[4] + '</svg>';
+  }
+  /* таблица для PDF: cols [{t,w,a}], rows: массив массивов строк | {group:'...'} | {total:true,cells:[...]} | {note:'...'} */
+  function pdfTable(x, y, cols, rows, rowH, headH) {
+    rowH = rowH || 16; headH = headH || 18;
+    var tw = 0; cols.forEach(function (c) { tw += c.w; });
+    var cy = y, out = '';
+    out += '<rect x="' + x + '" y="' + cy + '" width="' + tw + '" height="' + headH + '" fill="#e9eef3"/>';
+    var hx = x;
+    cols.forEach(function (c) {
+      out += '<text x="' + (c.a === 'r' ? hx + c.w - 5 : hx + 4) + '" y="' + (cy + headH - 5) + '" text-anchor="' + (c.a === 'r' ? 'end' : 'start') + '" font-size="7.6" font-weight="700" fill="#20272e">' + esc(c.t) + '</text>';
+      hx += c.w;
+    });
+    out += '<line x1="' + x + '" y1="' + (cy + headH) + '" x2="' + (x + tw) + '" y2="' + (cy + headH) + '" stroke="#1a1f26" stroke-width=".9"/>';
+    cy += headH;
+    rows.forEach(function (r) {
+      if (r && r.note) {
+        out += '<text x="' + (x + 4) + '" y="' + (cy + rowH - 5) + '" font-size="8" fill="#5a6570">' + esc(r.note) + '</text>';
+        cy += rowH; return;
+      }
+      var isGroup = r && r.group, isTotal = r && r.total;
+      if (isTotal) out += '<rect x="' + x + '" y="' + cy + '" width="' + tw + '" height="' + rowH + '" fill="#f2f5f8"/>';
+      var rx = x;
+      cols.forEach(function (c, ci) {
+        var txt = isGroup ? (ci === 0 ? r.group : '') : (isTotal ? (r.cells[ci] == null ? '' : String(r.cells[ci])) : (r[ci] == null ? '' : String(r[ci])));
+        var weight = (isGroup || isTotal) ? '700' : '400';
+        var align = (c.a === 'r' && !isGroup) ? 'end' : 'start';
+        var tx = align === 'end' ? rx + c.w - 5 : rx + 4;
+        out += '<text x="' + tx + '" y="' + (cy + rowH - 5) + '" text-anchor="' + align + '" font-size="' + (isGroup ? 8.8 : 8.3) + '" font-weight="' + weight + '" fill="' + (isGroup ? '#11161c' : '#232b33') + '">' + esc(txt) + '</text>';
+        rx += c.w;
+      });
+      cy += rowH;
+      if (isGroup) out += '<line x1="' + x + '" y1="' + cy + '" x2="' + (x + tw) + '" y2="' + cy + '" stroke="#7d8b99" stroke-width=".6"/>';
+    });
+    out += '<line x1="' + x + '" y1="' + cy + '" x2="' + (x + tw) + '" y2="' + cy + '" stroke="#1a1f26" stroke-width=".8"/>';
+    return { svg: out, h: cy - y, w: tw };
+  }
+  function pdfPaginate(cols, rows, hasTB, title, rowH, headH) {
+    rowH = rowH || 16; headH = headH || 18;
+    var box = pdfContentBox(hasTB);
+    var perPage = Math.max(6, Math.floor((box.h - headH - 12) / rowH));
+    var pages = [];
+    for (var i = 0; i < rows.length; i += perPage) {
+      var chunk = rows.slice(i, i + perPage);
+      var tb = pdfTable(box.x, box.y, cols, chunk, rowH, headH);
+      var ttl = title + (rows.length > perPage ? ' · ' + (pages.length + 1) + ' из ' + Math.ceil(rows.length / perPage) : '');
+      pages.push({ title: ttl, content: tb.svg });
+    }
+    return pages;
+  }
+  function buildSpecPdfPages(hasTB) {
+    var bom = buildBom();
+    var cols = [{ t: '№', w: 34, a: 'l' }, { t: 'Наименование', w: 650, a: 'l' }, { t: 'Кол-во', w: 120, a: 'r' }, { t: 'Цена, ₽', w: 140, a: 'r' }, { t: 'Сумма, ₽', w: 184, a: 'r' }];
+    var rows = [], n = 0;
+    if (bom.comps.length) {
+      rows.push({ group: 'Комплектующие и контакты' });
+      bom.comps.forEach(function (it) {
+        n++;
+        rows.push([String(n), it.name + ' — корпус / устройство', it.count + ' шт', it.unit ? fmtN(it.unit, 2) : '—', fmtN(it.count * it.unit, 0)]);
+        if (it.isConn && it.contacts) {
+          n++;
+          rows.push([String(n), 'Контакты · ' + it.name + ' (по числу занятых пинов)', it.contacts + ' шт', it.cunit ? fmtN(it.cunit, 2) : '—', fmtN(it.contacts * it.cunit, 0)]);
+        }
+      });
+    }
+    if (bom.wires.length) {
+      rows.push({ group: 'Провод ПВАМ (медь, ПВХ)' });
+      bom.wires.forEach(function (g) {
+        n++;
+        rows.push([String(n), 'Провод ' + gaugeLabel(g.gauge) + ' · ' + g.colorName, fmtN(g.meters, 2) + ' м', fmtN(g.price, 2), fmtN(g.cost, 0)]);
+      });
+    }
+    if (bom.mats.length) {
+      rows.push({ group: 'Материалы жгутов' });
+      bom.mats.forEach(function (m) {
+        n++;
+        rows.push([String(n), m.name, fmtN(m.meters, 2) + ' м', fmtN(m.price, 2), fmtN(m.cost, 0)]);
+      });
+    }
+    rows.push({ total: true, cells: ['', 'Итого комплектующие и контакты', '', '', fmtN(bom.compsTotal, 0)] });
+    rows.push({ total: true, cells: ['', 'Итого провод (по фактическому метражу)', '', '', fmtN(bom.wiresTotal, 0)] });
+    rows.push({ total: true, cells: ['', 'Итого материалы жгутов', '', '', fmtN(bom.matsTotal, 0)] });
+    if (bom.markupPct) rows.push({ total: true, cells: ['', 'Наценка ' + fmtN(bom.markupPct, 0) + ' %', '', '', fmtN(bom.markup, 0)] });
+    rows.push({ total: true, cells: ['', 'ВСЕГО, ₽', '', '', fmtN(bom.total, 0)] });
+    rows.push({ note: 'Провод с учётом мин. заказа (' + fmtN(bom.minOrder, 0) + ' м на позицию): ' + fmtN(bom.wiresPurchase, 0) + ' ₽. Длины — с запасом ' + fmtN(project.margin == null ? 15 : project.margin, 0) + ' %; прайс от ' + esc(pricing().date) + '.' });
+    return pdfPaginate(cols, rows, hasTB, 'Спецификация');
+  }
+  function buildCutlistPdfPages(hasTB) {
+    var cl = buildCutList();
+    if (!cl.rows.length) return [];
+    var cols = [{ t: '№', w: 34, a: 'l' }, { t: 'Метка', w: 90, a: 'l' }, { t: 'Откуда', w: 270, a: 'l' }, { t: 'Куда', w: 270, a: 'l' }, { t: 'мм²', w: 92, a: 'r' }, { t: 'Цвет', w: 172, a: 'l' }, { t: 'Длина, м', w: 100, a: 'r' }, { t: 'Зачистка, мм', w: 100, a: 'r' }];
+    var rows = cl.rows.map(function (r) { return [String(r.n), r.label, r.from, r.to, String(r.gauge).replace('.', ','), r.colorName, fmtN(r.len, 2), r.stripA || r.stripB ? r.stripA + ' / ' + r.stripB : '—']; });
+    rows.push({ total: true, cells: ['', 'Итого', '', '', '', '', fmtN(cl.totalM, 2), ''] });
+    cl.gauges.forEach(function (g) { rows.push({ note: gaugeLabel(g.gauge) + ': ' + g.count + ' шт · ' + fmtN(g.meters, 2) + ' м' }); });
+    rows.push({ note: 'Длины — с запасом ' + fmtN(project.margin == null ? 15 : project.margin, 0) + ' %; зачистка — ' + fmtN(cl.strip, 0) + ' мм на сторону (только у концов в контактах).' });
+    return pdfPaginate(cols, rows, hasTB, 'Лист нарезки проводов');
+  }
+  function buildProductionPages(opts) {
+    opts = opts || exportOpts();
+    var hasTB = opts.titleBlock !== false;
+    var list = [];
+    var curName = state.viewMode === 'principal' ? 'Принципиальная схема' : state.viewMode === 'harness' ? 'Жгуты — раскладка' : 'Схема соединений';
+    if (opts.current && hasExportContent()) list.push({ title: curName, embed: buildCurrentSVG() });
+    if (opts.harness && (project.components.length || hNodes().length)) list.push({ title: 'Жгуты — раскладка и ведомость', embed: buildHarnessSVG() });
+    if (opts.spec) buildSpecPdfPages(hasTB).forEach(function (p) { list.push(p); });
+    if (opts.cutlist && project.wires.length) buildCutlistPdfPages(hasTB).forEach(function (p) { list.push(p); });
+    if (opts.checklist && (project.wires.length || harnessStats().list.length)) buildChecklistPdfPages(hasTB).forEach(function (p) { list.push(p); });
+    /* форма жгута 1:1 — отдельные листы A4 280×190 мм (1 мм = 1 мм на печати) */
+    var fbOn = !!opts.formboard && formboardLayout().bundles.length > 0;
+    var fbCount = fbOn ? formboardLayout().tiles.length : 0;
+    var total = list.length + fbCount;
+    var out = list.map(function (p, i) {
+      return pdfPage({ title: p.title, pageTitle: p.title, content: p.content, embed: p.embed, pageNo: i + 1, pageCount: total, titleBlock: hasTB });
+    });
+    if (fbOn) buildFormboardPages(list.length, total).forEach(function (svg) { out.push(svg); });
+    return out;
+  }
+  function exportProblem(key) {
+    if (key === 'current') return !hasExportContent();
+    if (key === 'harness') return !(project.components.length || hNodes().length);
+    if (key === 'spec') return !(project.components.length || project.wires.length || harnessStats().list.length);
+    if (key === 'cutlist') return !project.wires.length;
+    if (key === 'formboard') return !harnessStats().list.length;
+    if (key === 'checklist') return !(project.wires.length || harnessStats().list.length);
+    return false;
+  }
+  function openExportModal() {
+    var dlg = document.getElementById('exportModal');
+    if (!dlg) return;
+    renderExportModal();
+    dlg.hidden = false;
+  }
+  function closeExportModal() {
+    var dlg = document.getElementById('exportModal');
+    if (dlg) dlg.hidden = true;
+  }
+  function renderExportModal() {
+    var body = document.getElementById('exBody');
+    if (!body) return;
+    var o = exportOpts();
+    var items = [
+      { k: 'current', label: 'Текущий вид', hint: 'Как на экране: ' + (state.viewMode === 'harness' ? 'жгуты' : state.viewMode === 'principal' ? 'принципиальная схема' : 'схема соединений') + ', со всеми таблицами листа.' },
+      { k: 'harness', label: 'Лист «Жгуты»', hint: 'Раскладка жгутов, ведомость жгутов и материалы.' },
+      { k: 'spec', label: 'Спецификация (BOM)', hint: 'Комплектующие, контакты, провод, материалы жгутов; итоги с наценкой.' },
+      { k: 'cutlist', label: 'Лист нарезки проводов', hint: 'Каждый провод: откуда, куда, сечение, цвет, длина, зачистка; сводка по сечениям.' },
+      { k: 'checklist', label: 'Чек-лист сборки', hint: 'Этапы: нарезка → зачистка → обжим → вставка → сборка жгутов → прозвонка; отметки «сделано» и прогресс.' },
+      { k: 'formboard', label: 'Форма жгута 1:1 (A4, по панелям)', hint: 'Настоящий масштаб 1:1: реальные длины и диаметры жгутов, скругления изгибов; по листу на панель A1, A2… с полосой подвала.' }
+    ];
+    var html = '<div class="ex-list">';
+    items.forEach(function (it) {
+      var dis = exportProblem(it.k);
+      html += '<label class="ex-opt' + (dis ? ' disabled' : '') + '"><input type="checkbox" data-ex="' + it.k + '"' + (o[it.k] && !dis ? ' checked' : '') + (dis ? ' disabled' : '') + '><span><b>' + it.label + '</b><i>' + it.hint + (dis ? ' — нет данных в проекте.' : '') + '</i></span></label>';
+    });
+    html += '</div>';
+    html += '<label class="chk-row" style="margin-top:10px"><input type="checkbox" data-ex="titleBlock"' + (o.titleBlock !== false ? ' checked' : '') + '><span><b>Титульный блок на листах</b><i>Рамка, обозначение, лист / листов, дата, автор, масштаб.</i></span></label>';
+    html += '<p class="pal-hint" id="exHint" style="margin-top:10px"></p>';
+    body.innerHTML = html;
+    body.querySelectorAll('[data-ex]').forEach(function (cb) {
+      cb.addEventListener('change', function () {
+        var o2 = exportOpts(); o2[cb.getAttribute('data-ex')] = !!cb.checked;
+        projectDirty = true; scheduleAutosave();
+        updateExportHint();
+      });
+    });
+    updateExportHint();
+  }
+  function updateExportHint() {
+    var hint = document.getElementById('exHint');
+    if (!hint) return;
+    var n = 0;
+    var fbN = 0;
+    var sh = fbSheet();
+    try { var pages = buildProductionPages(exportOpts()); n = pages.length; fbN = pages.filter(function (p) { return p.indexOf('class="pdf-sheet fb-sheet"') >= 0; }).length; } catch (e) { n = 0; }
+    var mixedFb = fbN > 0 && fbN < n;
+    var warn = (mixedFb && sh.id !== 'a4') ? ' Внимание: форма 1:1 в формате ' + sh.name + ' выводится отдельным PDF — оставьте только «Форма жгута 1:1».' : '';
+    hint.textContent = n ? ('Листов в документе: ' + n + (fbN ? ' (из них форма 1:1 по панелям: ' + fbN + ')' : '') + '. Основные листы — A4 альбомная (297 × 210 мм); листы формы — ' + sh.name + ', печатать 100 % без масштабирования.' + warn) : 'Не выбрано ни одного листа — отметьте хотя бы один пункт.';
+  }
+  function setPrintSheet(pages) {
+    var sheet = $('#printSheet');
+    sheet.innerHTML = pages.map(function (p) {
+      var fb = p.indexOf('class="pdf-sheet fb-sheet"') >= 0;
+      return '<div class="pdf-page' + (fb ? ' fb-page' : '') + '">' + p + '</div>';
+    }).join('');
+  }
+  /* @page под формат листа формы: A4-пакет печатается с полями 8 мм, листы формы 1:1 — без полей и в своём формате */
+  function setPrintPageSize(mm) {
+    var st = document.getElementById('fbPageStyle');
+    if (!st) { st = document.createElement('style'); st.id = 'fbPageStyle'; document.head.appendChild(st); }
+    st.textContent = mm ? ('@page{size:' + mm.w + 'mm ' + mm.h + 'mm;margin:0}') : '@page{size:A4 landscape;margin:8mm}';
+  }
+  function exportProductionPdf() {
+    var pages;
+    try { pages = buildProductionPages(exportOpts()); } catch (e) { toast('Не удалось собрать документацию: ' + e.message, 'err'); return; }
+    if (!pages.length) { toast('Не выбрано ни одного листа', 'err'); return; }
+    var fbCount = pages.filter(function (p) { return p.indexOf('class="pdf-sheet fb-sheet"') >= 0; }).length;
+    var fbOnly = fbCount > 0 && fbCount === pages.length;
+    var sh = fbSheet();
+    if (fbCount && !fbOnly && sh.id !== 'a4') { toast('Форма 1:1 в формате ' + sh.name + ' выводится отдельным PDF: отметьте только «Форма жгута 1:1»', 'err'); return; }
+    setPrintPageSize(fbOnly ? { w: sh.w, h: sh.h } : null);
+    setPrintSheet(pages);
+    closeExportModal();
+    if (!HOST.available) { setTimeout(function () { window.print(); }, 250); return; }
+    var payload = { name: currentExportName('.pdf') };
+    if (fbOnly) { payload.pageWmm = sh.w; payload.pageHmm = sh.h; }
+    HOST.call('pdf', payload).then(function (p) {
+      if (p) toast('PDF: ' + basename(p) + ' · листов: ' + pages.length, 'ok');
+    }).catch(function (e) { if (e.message !== 'Отменено') toast(e.message, 'err'); });
+  }
+  function printProduction() {
+    var pages;
+    try { pages = buildProductionPages(exportOpts()); } catch (e) { toast('Не удалось собрать документацию: ' + e.message, 'err'); return; }
+    if (!pages.length) { toast('Не выбрано ни одного листа', 'err'); return; }
+    var fbCount = pages.filter(function (p) { return p.indexOf('class="pdf-sheet fb-sheet"') >= 0; }).length;
+    var fbOnly = fbCount > 0 && fbCount === pages.length;
+    var sh = fbSheet();
+    if (fbCount && !fbOnly && sh.id !== 'a4') { toast('Форма 1:1 в формате ' + sh.name + ' печатается отдельно: отметьте только «Форма жгута 1:1»', 'err'); return; }
+    setPrintPageSize(fbOnly ? { w: sh.w, h: sh.h } : null);
+    setPrintSheet(pages);
+    closeExportModal();
+    if (HOST.available) HOST.call('print', {}).catch(function (e) { if (e.message !== 'Отменено') toast(e.message, 'err'); });
+    else setTimeout(function () { window.print(); }, 250);
+  }
+  (function bindExportUi() {
+    var dlg = document.getElementById('exportModal');
+    if (!dlg) return;
+    dlg.addEventListener('click', function (e) {
+      if (e.target === dlg || (e.target.closest && e.target.closest('#exClose,#exCancel'))) closeExportModal();
+      if (e.target.closest && e.target.closest('#exPdf')) exportProductionPdf();
+      if (e.target.closest && e.target.closest('#exPrint')) printProduction();
+      if (e.target.closest && e.target.closest('#exHtml')) { closeExportModal(); exportShareHtml(); }
+    });
+  })();
+
+  /* ---------- импорт списка проводов: CSV / TSV / XLSX ---------- */
+  var WLIST_EN_COLORS = { red: 'красный', black: 'черный', white: 'белый', blue: 'синий', green: 'зеленый', yellow: 'желтый', brown: 'коричневый', grey: 'серый', gray: 'серый', orange: 'оранжевый', pink: 'розовый', violet: 'фиолетовый', purple: 'фиолетовый' };
+  var wlistPlan = null;
+  function normalizeColorName(s) {
+    var t = String(s || '').replace(/ё/g, 'е').toLowerCase().trim();
+    if (!t) return '';
+    t = t.replace(/[\s_]+/g, '-').replace(/[–—]/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '');
+    if (WLIST_EN_COLORS[t]) return WLIST_EN_COLORS[t];
+    for (var i = 0; i < WIRE_COLOR_NAMES.length; i++) {
+      var n = WIRE_COLOR_NAMES[i].replace(/ё/g, 'е');
+      if (n === t) return WIRE_COLOR_NAMES[i];
+    }
+    if (t === 'серый' || t === 'серый-') return 'серый';
+    return '';
+  }
+  function csvParseText(text) {
+    text = String(text || '').replace(/^\uFEFF/, '');
+    var lines = text.split(/\r?\n/), firstLine = '';
+    for (var li = 0; li < lines.length; li++) { if (lines[li].trim()) { firstLine = lines[li]; break; } }
+    var delim = ';';
+    var cnt = { ';': (firstLine.match(/;/g) || []).length, '\t': (firstLine.match(/\t/g) || []).length, ',': (firstLine.match(/,/g) || []).length };
+    if (cnt['\t'] > cnt[';'] && cnt['\t'] >= cnt[',']) delim = '\t';
+    else if (cnt[','] > cnt[';'] && cnt['\t'] === 0) delim = ',';
+    else if (cnt[';'] === 0 && cnt['\t'] === 0) delim = ',';
+    var rows = [], row = [], cell = '', inQ = false;
+    for (var i = 0; i < text.length; i++) {
+      var ch = text[i];
+      if (inQ) {
+        if (ch === '"') { if (text[i + 1] === '"') { cell += '"'; i++; } else inQ = false; }
+        else cell += ch;
+      } else if (ch === '"') inQ = true;
+      else if (ch === delim) { row.push(cell); cell = ''; }
+      else if (ch === '\n') { row.push(cell); rows.push(row); row = []; cell = ''; }
+      else if (ch === '\r') { /* skip */ }
+      else cell += ch;
+    }
+    if (cell !== '' || row.length) { row.push(cell); rows.push(row); }
+    return rows.filter(function (r) { return r.some(function (c) { return String(c).trim() !== ''; }); });
+  }
+  function decodeWListBuffer(buf) {
+    var u8 = new Uint8Array(buf);
+    var txt = '';
+    try { txt = new TextDecoder('utf-8', { fatal: false }).decode(u8); } catch (e) { txt = ''; }
+    if (txt.indexOf('\uFFFD') >= 0) { try { txt = new TextDecoder('windows-1251').decode(u8); } catch (e2) { } }
+    return txt;
+  }
+  /* --- минимальный читатель XLSX: ZIP central directory + DecompressionStream('deflate-raw') + regex XML --- */
+  function xlU16(b, o) { return b[o] | (b[o + 1] << 8); }
+  function xlU32(b, o) { return (b[o] | (b[o + 1] << 8) | (b[o + 2] << 16) | (b[o + 3] << 24)) >>> 0; }
+  async function inflateRawBytes(u8) {
+    if (typeof DecompressionStream === 'undefined') throw new Error('Этот браузер не умеет читать XLSX — сохраните лист как CSV');
+    var ds = new DecompressionStream('deflate-raw');
+    var stream = new Blob([u8]).stream().pipeThrough(ds);
+    var ab = await new Response(stream).arrayBuffer();
+    return new Uint8Array(ab);
+  }
+  async function xlsxUnzip(buf) {
+    var b = new Uint8Array(buf), n = b.length, eocd = -1;
+    for (var i = n - 22; i >= Math.max(0, n - 66000); i--) { if (b[i] === 0x50 && b[i + 1] === 0x4b && b[i + 2] === 0x05 && b[i + 3] === 0x06) { eocd = i; break; } }
+    if (eocd < 0) throw new Error('Файл не похож на XLSX');
+    var count = xlU16(b, eocd + 10), cdOff = xlU32(b, eocd + 16);
+    var p = cdOff, entries = {};
+    for (var k = 0; k < count; k++) {
+      if (p + 46 > n || xlU32(b, p) !== 0x02014b50) break;
+      var method = xlU16(b, p + 10), csize = xlU32(b, p + 20), nameLen = xlU16(b, p + 28), extraLen = xlU16(b, p + 30), commentLen = xlU16(b, p + 32), lho = xlU32(b, p + 42);
+      var name = '';
+      for (var q = 0; q < nameLen; q++) name += String.fromCharCode(b[p + 46 + q]);
+      entries[name] = { method: method, csize: csize, lho: lho };
+      p += 46 + nameLen + extraLen + commentLen;
+    }
+    return { bytes: b, entries: entries };
+  }
+  async function xlsxEntryText(zip, name) {
+    var e = zip.entries[name];
+    if (!e) return null;
+    var b = zip.bytes, p = e.lho;
+    if (xlU32(b, p) !== 0x04034b50) return null;
+    var nameLen = xlU16(b, p + 26), extraLen = xlU16(b, p + 28);
+    var start = p + 30 + nameLen + extraLen;
+    var data = b.subarray(start, start + e.csize);
+    var out = e.method === 0 ? data : await inflateRawBytes(data);
+    return new TextDecoder('utf-8').decode(out);
+  }
+  function xmlUnesc(s) {
+    return String(s).replace(/&#x([0-9a-f]+);/gi, function (_, h) { return String.fromCharCode(parseInt(h, 16)); })
+      .replace(/&#(\d+);/g, function (_, d) { return String.fromCharCode(+d); })
+      .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&');
+  }
+  function xlColIndex(ref) {
+    var m = /^([A-Z]+)/.exec(String(ref || '').toUpperCase());
+    if (!m) return 0;
+    var s = m[1], n = 0;
+    for (var i = 0; i < s.length; i++) n = n * 26 + (s.charCodeAt(i) - 64);
+    return n - 1;
+  }
+  function xlTextOf(xml) {
+    var ts = String(xml || '').match(/<t[^>]*>([\s\S]*?)<\/t>/g) || [];
+    return xmlUnesc(ts.map(function (t) { return t.replace(/^<t[^>]*>/, '').replace(/<\/t>$/, ''); }).join(''));
+  }
+  async function xlsxRows(buf) {
+    var zip = await xlsxUnzip(buf);
+    var names = Object.keys(zip.entries), sheetName = null;
+    for (var i = 0; i < names.length; i++) if (/^xl\/worksheets\/sheet1\.xml$/i.test(names[i])) sheetName = names[i];
+    if (!sheetName) for (var j = 0; j < names.length; j++) if (/^xl\/worksheets\/[^/]+\.xml$/i.test(names[j])) { sheetName = names[j]; break; }
+    if (!sheetName) throw new Error('В XLSX не найден лист');
+    var shared = [];
+    var ssXml = await xlsxEntryText(zip, 'xl/sharedStrings.xml');
+    if (ssXml) {
+      var sis = ssXml.match(/<si>[\s\S]*?<\/si>|<si\/>/g) || [];
+      shared = sis.map(function (si) { return xlTextOf(si); });
+    }
+    var xml = await xlsxEntryText(zip, sheetName);
+    var rows = [], rowRe = /<row\b[^>]*>([\s\S]*?)<\/row>/g, rm;
+    while ((rm = rowRe.exec(xml))) {
+      var row = [], cy = rm[1], cellRe = /<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g, cm;
+      while ((cm = cellRe.exec(cy))) {
+        var attrs = cm[1] || '', inner = cm[2] || '';
+        var refM = /\br="([A-Z]+\d+)"/.exec(attrs), ci = refM ? xlColIndex(refM[1]) : row.length;
+        var tm = /\bt="([^"]+)"/.exec(attrs), type = tm ? tm[1] : '';
+        var v = '';
+        if (type === 'inlineStr') v = xlTextOf(inner);
+        else {
+          var vm = /<v>([\s\S]*?)<\/v>/.exec(inner), raw = vm ? vm[1] : '';
+          if (type === 's') v = shared[parseInt(raw, 10)] || '';
+          else if (type === 'b') v = raw === '1' ? 'TRUE' : 'FALSE';
+          else v = xmlUnesc(raw);
+        }
+        while (row.length < ci) row.push('');
+        row[ci] = v;
+      }
+      if (row.length) rows.push(row);
+    }
+    return rows.filter(function (r) { return r.some(function (c) { return String(c).trim() !== ''; }); });
+  }
+  /* --- колонки и план импорта --- */
+  function wlistColumnMap(headerRow) {
+    var map = {};
+    (headerRow || []).forEach(function (h, i) {
+      var x = String(h || '').toLowerCase().replace(/ё/g, 'е').replace(/\s+/g, ' ').trim();
+      if (!x) return;
+      if (map.label == null && /^(метк|маркир|label|номер пров|№ пров|wire|обознач|name|имя)/.test(x)) map.label = i;
+      else if (map.fromPin == null && /(пин|контакт|pin|cavity|полост).*(от|from|источ|начал|source)/.test(x)) map.fromPin = i;
+      else if (map.toPin == null && /(пин|контакт|pin|cavity|полост).*(до|to|назнач|конец|dest|target|прием|приём)/.test(x)) map.toPin = i;
+      else if (map.from == null && /^(от|откуда|from|источник|начало|source)/.test(x)) map.from = i;
+      else if (map.to == null && /^(до|куда|to|назначение|назнач|конец|dest|target)/.test(x)) map.to = i;
+      else if (map.gauge == null && /(сечен|gauge|mm2|мм2|мм²|section|awg)/.test(x)) map.gauge = i;
+      else if (map.color == null && /(цвет|color|colour)/.test(x)) map.color = i;
+      else if (map.length == null && /(длин|length)/.test(x)) map.length = i;
+    });
+    return map;
+  }
+  function parseEndpointLabel(s) {
+    var t = String(s || '').trim();
+    if (!t) return null;
+    var m = /^(.*?)[:.\/]\s*([^:.\/]+)$/.exec(t);
+    if (m) return { ref: m[1].trim(), pin: m[2].trim() };
+    return null;
+  }
+  function buildImportPlan(rows) {
+    rows = rows || [];
+    if (!rows.length) return { error: 'Файл пуст' };
+    var hi = -1, map = null, best = 0;
+    for (var i = 0; i < Math.min(rows.length, 12); i++) {
+      var m = wlistColumnMap(rows[i]);
+      var score = (m.gauge != null ? 1 : 0) + (m.color != null ? 1 : 0) + ((m.from != null || m.fromPin != null) ? 1 : 0) + ((m.to != null || m.toPin != null) ? 1 : 0);
+      if (score > best) { best = score; hi = i; map = m; }
+    }
+    if (!map || best < 3 || map.gauge == null || map.color == null || (map.from == null && map.fromPin == null) || (map.to == null && map.toPin == null)) {
+      return { error: 'Не найдена строка заголовков. Нужны колонки: «От» (или «Откуда» + «Пин от»), «До» / «Куда», «Сечение», «Цвет». Подойдёт и CSV, выгруженный из SportWire.' };
+    }
+    var plan = { rows: [], good: 0, skipped: 0, reasons: [], newComps: {}, headerIndex: hi, columns: map, totalRows: 0 };
+    var byRef = {};
+    project.components.forEach(function (c) { var r = String(c.ref || '').trim(); if (r) byRef[r] = c; });
+    for (var ri = hi + 1; ri < rows.length; ri++) {
+      var row = rows[ri];
+      var get = function (idx) { return idx == null ? '' : String(row[idx] == null ? '' : row[idx]).replace(/\u00a0/g, ' ').trim(); };
+      var fRef, fPin, tRef, tPin;
+      if (map.fromPin != null) { fRef = get(map.from); fPin = get(map.fromPin); }
+      else { var pe = parseEndpointLabel(get(map.from)); if (pe) { fRef = pe.ref; fPin = pe.pin; } else { fRef = get(map.from); fPin = ''; } }
+      if (map.toPin != null) { tRef = get(map.to); tPin = get(map.toPin); }
+      else { var pe2 = parseEndpointLabel(get(map.to)); if (pe2) { tRef = pe2.ref; tPin = pe2.pin; } else { tRef = get(map.to); tPin = ''; } }
+      if (!fRef && !tRef) continue;
+      plan.totalRows++;
+      var reason = '';
+      if (!fRef || !tRef) reason = 'не указан один из концов провода';
+      else if (!fPin || !tPin) reason = 'не указан пин (нужен формат «X1:3» или колонки «Пин от» / «Пин до»)';
+      var gTxt = get(map.gauge);
+      var gaugeVal = parseFloat(gTxt.replace(',', '.').replace(/[^\d.]/g, ''));
+      var knownGauge = isFinite(gaugeVal) && (GAUGES.indexOf(gaugeVal) >= 0 || WIRE_SECTIONS.some(function (s) { return Math.abs(s.mm2 - gaugeVal) < 0.0001; }));
+      if (!reason && !knownGauge) reason = 'сечение «' + gTxt + '» не из списка (' + GAUGES.join(', ') + ' мм²)';
+      var colorTxt = normalizeColorName(get(map.color)), wc = colorTxt ? wireColorByName(colorTxt) : null;
+      if (!reason && !wc) reason = 'цвет «' + get(map.color) + '» не распознан';
+      if (!reason) {
+        var ce = byRef[fRef];
+        if (ce && !findPin(ce, fPin)) reason = 'у компонента ' + fRef + ' нет контакта ' + fPin;
+      }
+      if (!reason) {
+        var ce2 = byRef[tRef];
+        if (ce2 && !findPin(ce2, tPin)) reason = 'у компонента ' + tRef + ' нет контакта ' + tPin;
+      }
+      if (!reason && fRef === tRef && fPin === tPin) reason = 'оба конца в одном контакте';
+      if (reason) {
+        plan.skipped++; if (plan.reasons.length < 10) plan.reasons.push('строка ' + (ri + 1) + ': ' + reason);
+        plan.rows.push({ rowNo: ri + 1, error: reason }); continue;
+      }
+      plan.rows.push({ rowNo: ri + 1, label: get(map.label), fromRef: fRef, fromPin: fPin, toRef: tRef, toPin: tPin, gauge: gaugeVal, colorName: colorTxt, color: wc.c1, color2: wc.c2 || null, ok: true });
+      plan.good++;
+      [[fRef, fPin], [tRef, tPin]].forEach(function (pr) {
+        if (byRef[pr[0]]) return;
+        if (!plan.newComps[pr[0]]) plan.newComps[pr[0]] = {};
+        plan.newComps[pr[0]][pr[1]] = true;
+      });
+    }
+    if (!plan.good && !plan.skipped) return { error: 'В файле нет строк с данными после заголовка.' };
+    return plan;
+  }
+  function applyImportPlan(plan) {
+    if (!plan || !plan.good) return;
+    pushHistory();
+    var created = 0;
+    var newRefs = Object.keys(plan.newComps);
+    var maxY = 40;
+    project.components.forEach(function (c) { var y = (c.y || 0) + (compH(c) || 40); if (y > maxY) maxY = y; });
+    var baseY = snap(maxY + 80), idx0 = 0;
+    newRefs.forEach(function (ref) {
+      var pins = Object.keys(plan.newComps[ref]);
+      var nums = pins.map(function (p) { return /^\d+$/.test(p) ? parseInt(p, 10) : NaN; });
+      var allNum = nums.every(function (n) { return isFinite(n); });
+      var recPins;
+      if (allNum) { nums.sort(function (a, b) { return a - b; }); recPins = nums.map(function (n) { return { id: String(n), name: '' }; }); }
+      else recPins = pins.map(function (p) { return { id: p, name: '' }; });
+      var n = recPins.length;
+      var cols = Math.min(8, Math.max(1, Math.ceil(Math.sqrt(n * 1.6))));
+      var rows = Math.ceil(n / cols);
+      var typeId = 'imp_' + ref.toLowerCase().replace(/[^a-z0-9а-яё]+/gi, '_').replace(/^_+|_+$/g, '').slice(0, 24) + '_' + n;
+      if (!LIB[typeId]) {
+        var pm = /^([A-Za-zА-Яа-я]+)/.exec(ref);
+        defineCustomType({ id: typeId, name: 'Импорт: ' + ref, prefix: pm ? pm[1].toUpperCase() : 'X', cat: 'Пользовательские', pins: recPins, rows: rows, cols: cols, view: 'front' });
+      }
+      var cx = 60 + (idx0 % 4) * 280, cy = baseY + Math.floor(idx0 / 4) * 160;
+      idx0++;
+      var c = { id: uid('c'), type: typeId, x: snap(cx), y: snap(cy), rot: 0, name: ref, ref: ref, notes: 'Создан при импорте списка проводов' };
+      project.components.push(c);
+      ensureHarness();
+      project.harness.pos[c.id] = { x: snap(c.x + compW(c) / 2), y: snap(c.y + compH(c) / 2) };
+      created++;
+    });
+    if (created) { try { saveCustomTypes(); } catch (e) { } }
+    var refToComp = {};
+    project.components.forEach(function (c) { var r = String(c.ref || '').trim(); if (r) refToComp[r] = c; });
+    var added = 0, skipped = 0;
+    plan.rows.forEach(function (r) {
+      if (!r.ok) return;
+      var ca = refToComp[r.fromRef], cb = refToComp[r.toRef];
+      if (!ca || !cb || !findPin(ca, r.fromPin) || !findPin(cb, r.toPin)) { skipped++; return; }
+      if (ca.id === cb.id && r.fromPin === r.toPin) { skipped++; return; }
+      var dup = project.wires.some(function (w) {
+        return (w.a.c === ca.id && w.a.p === r.fromPin && w.b.c === cb.id && w.b.p === r.toPin) ||
+          (w.a.c === cb.id && w.a.p === r.toPin && w.b.c === ca.id && w.b.p === r.fromPin);
+      });
+      if (dup) { skipped++; return; }
+      var nw = { id: uid('w'), a: { c: ca.id, p: r.fromPin }, b: { c: cb.id, p: r.toPin }, color: r.color, color2: r.color2, colorName: r.colorName, gauge: r.gauge, label: r.label || nextWireLabel(), offset: 0 };
+      assignAutoWireOffset(nw);
+      project.wires.push(nw);
+      added++;
+    });
+    projectDirty = true; scheduleAutosave();
+    state.sel = {};
+    try { renderAll(); renderStatus(); } catch (e) { }
+    toast('Импорт: проводов ' + added + (skipped ? ' · пропущено ' + skipped : '') + (created ? ' · создано разъёмов ' + created : ''), 'ok');
+  }
+  function openImportModal(plan, fileName) {
+    var dlg = document.getElementById('importModal');
+    if (!dlg) return;
+    var body = document.getElementById('impBody');
+    var ok = plan.rows.filter(function (r) { return r.ok; });
+    var html = '<div class="kv"><span class="k">Файл</span><span class="v">' + esc(fileName || '') + '</span></div>' +
+      '<div class="kv"><span class="k">Строк с данными</span><span class="v">' + plan.totalRows + '</span></div>' +
+      '<div class="kv"><span class="k">К импорту проводов</span><span class="v">' + plan.good + '</span></div>' +
+      (plan.skipped ? '<div class="kv"><span class="k">Пропущено</span><span class="v">' + plan.skipped + '</span></div>' : '') +
+      '<div class="kv"><span class="k">Новых разъёмов</span><span class="v">' + Object.keys(plan.newComps).length + '</span></div>';
+    if (plan.reasons.length) html += '<div class="imp-errs"><b>Причины пропуска:</b><br>' + plan.reasons.map(esc).join('<br>') + '</div>';
+    if (ok.length) {
+      html += '<table class="spec-table"><tr><th>№</th><th>Метка</th><th>От</th><th>До</th><th>мм²</th><th>Цвет</th></tr>';
+      ok.slice(0, 12).forEach(function (r) { html += '<tr><td>' + r.rowNo + '</td><td>' + esc(r.label || '—') + '</td><td>' + esc(r.fromRef + ':' + r.fromPin) + '</td><td>' + esc(r.toRef + ':' + r.toPin) + '</td><td>' + gaugeLabel(r.gauge) + '</td><td>' + esc(r.colorName) + '</td></tr>'; });
+      html += '</table>' + (ok.length > 12 ? '<div class="spec-note">…и ещё ' + (ok.length - 12) + ' строк</div>' : '');
+    }
+    if (Object.keys(plan.newComps).length) html += '<div class="spec-note">Недостающие разъёмы будут созданы как пользовательские компоненты с нужными контактами: ' + esc(Object.keys(plan.newComps).join(', ')) + '.</div>';
+    html += '<div class="spec-note">Провода добавляются к текущему проекту; существующие провода с теми же концами пропускаются.</div>';
+    body.innerHTML = html;
+    var go = document.getElementById('impGo');
+    if (go) { go.disabled = !plan.good; go.textContent = 'Импортировать ' + plan.good + ' пров.'; }
+    var ttl = document.getElementById('impTitle');
+    if (ttl) ttl.textContent = plan.good ? 'Импорт списка проводов — предпросмотр' : 'Импорт списка проводов — ничего не будет добавлено';
+    wlistPlan = plan;
+    dlg.hidden = false;
+  }
+  function closeImportModal() {
+    var dlg = document.getElementById('importModal');
+    if (dlg) dlg.hidden = true;
+    wlistPlan = null;
+  }
+  function startImportPick() {
+    var inp = document.getElementById('wlistInput');
+    if (!inp) return;
+    inp.value = '';
+    inp.click();
+  }
+  (function bindImportUi() {
+    var inp = document.getElementById('wlistInput');
+    if (inp) inp.addEventListener('change', function () {
+      var f = inp.files && inp.files[0];
+      if (!f) return;
+      var name = f.name || 'файл';
+      var isXlsx = /\.xlsx$/i.test(name);
+      var rd = new FileReader();
+      rd.onload = function () {
+        var buf = rd.result;
+        var p = isXlsx ? xlsxRows(buf).then(function (rows) { return buildImportPlan(rows); }) : Promise.resolve(buildImportPlan(csvParseText(decodeWListBuffer(buf))));
+        p.then(function (plan) {
+          if (plan && plan.error) {
+            toast(plan.error, 'err');
+            openImportModal({ error: plan.error, rows: [], reasons: [plan.error], newComps: {}, good: 0, skipped: 0, totalRows: 0 }, name);
+            return;
+          }
+          openImportModal(plan, name);
+        }).catch(function (e) {
+          toast('Не удалось прочитать файл: ' + (e && e.message ? e.message : e), 'err');
+        });
+      };
+      rd.readAsArrayBuffer(f);
+    });
+    var dlg = document.getElementById('importModal');
+    if (!dlg) return;
+    dlg.addEventListener('click', function (e) {
+      if (e.target === dlg || (e.target.closest && e.target.closest('#impClose,#impCancel'))) { closeImportModal(); return; }
+      if (e.target.closest && e.target.closest('#impGo')) { var pl = wlistPlan; closeImportModal(); applyImportPlan(pl); }
+    });
+  })();
+
+  /* =====================================================================
+     Этап 2 «Форма жгута»: сечение и подбор покрытия по диаметру пучка,
+     форма жгута 1:1 (formboard, панели A4), добавка на посадку контакта
+     и вход в бэкшелл.
+     ===================================================================== */
+
+  /* ---------- подбор покрытия по диаметру пучка ---------- */
+  var HMAT_FIT = {
+    'hs-21': { kind: 'shrink', ratio: 2, sizes: [3, 4, 6, 8, 10, 12, 16, 20, 25, 32, 40] },
+    'hs-31-glue': { kind: 'shrink', ratio: 3, sizes: [4.8, 6.4, 9.5, 12.7, 19.1, 25.4] },
+    'hs-41-glue': { kind: 'shrink', ratio: 4, sizes: [6, 8, 12, 16, 24, 32] },
+    'corr-pvc': { kind: 'tube', sizes: [8, 10, 12, 16, 20, 25, 32, 40, 50] },
+    'corr-pp': { kind: 'tube', sizes: [8, 10, 12, 16, 20, 25, 32, 40, 50] },
+    'corr-pa': { kind: 'tube', sizes: [8, 10, 12, 16, 20, 25, 32, 40] },
+    'corr-slit': { kind: 'tube', sizes: [8, 10, 12, 16, 20, 25, 32, 40, 50] },
+    'cobra': { kind: 'wrap', min: 4, max: 30 }
+  };
+  function hMatFitList() { return ['corr-pvc', 'corr-pp', 'corr-pa', 'corr-slit', 'cobra', 'hs-21', 'hs-31-glue', 'hs-41-glue']; }
+  function hMatFit(matId, d) {
+    var def = HMAT_FIT[matId];
+    if (!def) return { status: 'na', ok: false, size: null, short: '—', text: 'нет данных о типоразмерах' };
+    if (!(d > 0)) return { status: 'na', ok: false, size: null, short: '—', text: 'в жгуте нет проводов — диаметр не определён' };
+    var i, s;
+    if (def.kind === 'wrap') {
+      if (d > def.max + 1e-9) return { status: 'big', ok: false, size: null, short: 'не подходит', text: 'пучок Ø' + fmtN(d, 1) + ' мм больше максимума ' + def.max + ' мм' };
+      if (d < def.min - 1e-9) return { status: 'small', ok: true, size: null, short: 'свободно', text: 'пучок Ø' + fmtN(d, 1) + ' мм меньше ' + def.min + ' мм — обмотка будет свободной' };
+      return { status: 'ok', ok: true, size: null, short: def.min + '–' + def.max + ' мм', text: 'подходит для пучка Ø' + fmtN(d, 1) + ' мм (' + def.min + '–' + def.max + ' мм)' };
+    }
+    if (def.kind === 'tube') {
+      var pick = null;
+      for (i = 0; i < def.sizes.length; i++) { if (def.sizes[i] >= d - 1e-9) { pick = def.sizes[i]; break; } }
+      if (pick == null) return { status: 'big', ok: false, size: null, short: 'не подходит', text: 'пучок Ø' + fmtN(d, 1) + ' мм больше максимального Ø' + def.sizes[def.sizes.length - 1] + ' мм' };
+      if (pick > d * 1.6 + 1) return { status: 'loose', ok: true, size: pick, short: 'Ø' + pick + ' свободно', text: 'Ø' + pick + ' мм — свободно для пучка Ø' + fmtN(d, 1) + ' мм' };
+      return { status: 'ok', ok: true, size: pick, short: 'Ø' + pick + ' мм', text: 'Ø' + pick + ' мм — подходит для пучка Ø' + fmtN(d, 1) + ' мм' };
+    }
+    /* термоусадка: до усадки размер >= пучка, после полной усадки — не больше пучка */
+    var best = null;
+    for (i = 0; i < def.sizes.length; i++) {
+      s = def.sizes[i];
+      if (s >= d - 1e-9 && d >= s / def.ratio - 1e-9) { best = s; break; }
+    }
+    if (best != null) return { status: 'ok', ok: true, size: best, short: 'Ø' + String(best).replace('.', ',') + ' мм', text: 'Ø' + String(best).replace('.', ',') + ' мм — подходит для пучка Ø' + fmtN(d, 1) + ' мм (после усадки до ' + fmtN(best / def.ratio, 1) + ' мм)' };
+    var smallest = def.sizes[0], largest = def.sizes[def.sizes.length - 1];
+    if (d > largest + 1e-9) return { status: 'big', ok: false, size: null, short: 'не подходит', text: 'пучок Ø' + fmtN(d, 1) + ' мм больше максимального Ø' + String(largest).replace('.', ',') + ' мм' };
+    var up = null;
+    for (i = 0; i < def.sizes.length; i++) if (def.sizes[i] >= d - 1e-9) { up = def.sizes[i]; break; }
+    if (up != null) return { status: 'loose', ok: false, size: up, short: 'не обожмёт', text: 'Ø' + String(up).replace('.', ',') + ' мм не обожмёт пучок Ø' + fmtN(d, 1) + ' мм: после усадки будет ' + fmtN(up / def.ratio, 1) + ' мм, нужен размер не больше Ø' + fmtN(d * def.ratio, 1) + ' мм' };
+    return { status: 'small', ok: false, size: null, short: 'слишком тонко', text: 'пучок Ø' + fmtN(d, 1) + ' мм меньше минимального Ø' + String(smallest).replace('.', ',') + ' мм — берите меньший типоразмер или другой материал' };
+  }
+  function bundlePackOuterD(bundle, bd) {
+    if (!bundle || !bundle.wires || !bundle.wires.length) return 0;
+    var p = braidPackWires(bundle.wires, bd ? bd.pitch : 50, bd ? bd.alternate : true);
+    return p.outerD || 0;
+  }
+  function hMatFitBest(d) {
+    var order = hMatFitList();
+    for (var i = 0; i < order.length; i++) {
+      var f = hMatFit(order[i], d);
+      if (f.ok && f.status === 'ok') return { id: order[i], name: hMatById(order[i]) ? hMatById(order[i]).name : order[i], fit: f };
+    }
+    return null;
+  }
+
+  /* ---------- добавка на посадку контакта / бэкшелл ---------- */
+  function wireEndExtraMm() { return (Number(project.contactDepth) || 0) + (Number(project.backshell) || 0); }
+  function wireEndsExtraM(w) {
+    var per = wireEndExtraMm();
+    if (!(per > 0) || !w) return 0;
+    var n = 0;
+    if (w.a && w.a.c) n++;
+    if (w.b && w.b.c) n++;
+    return per * n / 1000;
+  }
+
+  /* ---------- форма жгута 1:1 ---------- */
+  /* листы формы 1:1: поле + нижняя полоса подвала 20 мм */
+  var FB_SHEETS = { a4: { name: 'A4 · 280 × 190 мм', w: 280, h: 190, title: 20 }, a3: { name: 'A3 · 400 × 270 мм', w: 400, h: 270, title: 20 }, a2: { name: 'A2 · 560 × 380 мм', w: 560, h: 380, title: 20 } };
+  /* на экране 1 мм = 3,78 px (96 dpi): при масштабе 100 % форма жгута на мониторе имеет реальный размер */
+  var FB_PX = 96 / 25.4;
+  function fbSheet() {
+    var id = (formboardCfg().sheet || 'a4');
+    var s = FB_SHEETS[id] || FB_SHEETS.a4;
+    return { id: FB_SHEETS[id] ? id : 'a4', name: s.name, w: s.w, h: s.h, title: s.title, tile: s.h - s.title };
+  }
+  var FB_FONT = 'Segoe UI,Inter,Arial,sans-serif';
+  function formboardCfg() {
+    var h = ensureHarness();
+    if (!h.formboard || typeof h.formboard !== 'object') h.formboard = {};
+    var f = h.formboard;
+    if (typeof f.on !== 'boolean') f.on = false;
+    var r = parseFloat(f.radius);
+    f.radius = (isFinite(r) && r >= 0) ? Math.min(200, r) : 0;
+    if (!FB_SHEETS[f.sheet]) f.sheet = 'a4';
+    return f;
+  }
+  function setFormboardOption(name, val, soft) {
+    var f = formboardCfg();
+    if (name === 'on') f.on = !!val;
+    else if (name === 'radius') { var r = parseFloat(val); f.radius = isFinite(r) && r >= 0 ? Math.min(200, r) : 0; }
+    else if (name === 'sheet') { f.sheet = FB_SHEETS[val] ? val : 'a4'; }
+    projectDirty = true; scheduleAutosave();
+    if (soft) { if (f.on) renderCanvas(); renderStatus(); return; }
+    state.sel = {};
+    renderAll();
+    /* при переключении формы и обратно перекадрируем: координаты формы (мм) и канвы (px) различаются */
+    if (name === 'on' || name === 'sheet') setTimeout(fitView, 40);
+  }
+  function fbPanelLabel(col, row) {
+    var s = '', c = col;
+    do { s = String.fromCharCode(65 + (c % 26)) + s; c = Math.floor(c / 26) - 1; } while (c >= 0);
+    return s + (row + 1);
+  }
+  function fbRoundPath(pts, r) {
+    if (!pts || pts.length < 2) return '';
+    function f(v) { return Math.round(v * 10) / 10; }
+    var d = 'M' + f(pts[0].x) + ' ' + f(pts[0].y);
+    for (var i = 1; i < pts.length - 1; i++) {
+      var p0 = pts[i - 1], p1 = pts[i], p2 = pts[i + 1];
+      var v1x = p0.x - p1.x, v1y = p0.y - p1.y, v2x = p2.x - p1.x, v2y = p2.y - p1.y;
+      var l1 = Math.hypot(v1x, v1y), l2 = Math.hypot(v2x, v2y);
+      if (l1 < 1e-6 || l2 < 1e-6) { d += ' L' + f(p1.x) + ' ' + f(p1.y); continue; }
+      var rr = Math.min(r, l1 / 2, l2 / 2);
+      var ax = p1.x + v1x / l1 * rr, ay = p1.y + v1y / l1 * rr;
+      var bx = p1.x + v2x / l2 * rr, by = p1.y + v2y / l2 * rr;
+      d += ' L' + f(ax) + ' ' + f(ay) + ' Q' + f(p1.x) + ' ' + f(p1.y) + ' ' + f(bx) + ' ' + f(by);
+    }
+    var last = pts[pts.length - 1];
+    d += ' L' + f(last.x) + ' ' + f(last.y);
+    return d;
+  }
+  function fbMidPoint(pts) {
+    var tot = 0, i;
+    for (i = 0; i < pts.length - 1; i++) tot += Math.hypot(pts[i + 1].x - pts[i].x, pts[i + 1].y - pts[i].y);
+    var half = tot / 2, acc = 0;
+    for (i = 0; i < pts.length - 1; i++) {
+      var L = Math.hypot(pts[i + 1].x - pts[i].x, pts[i + 1].y - pts[i].y);
+      if (acc + L >= half && L > 0) {
+        var t = (half - acc) / L;
+        return { x: pts[i].x + (pts[i + 1].x - pts[i].x) * t, y: pts[i].y + (pts[i + 1].y - pts[i].y) * t, ang: Math.atan2(pts[i + 1].y - pts[i].y, pts[i + 1].x - pts[i].x) };
+      }
+      acc += L;
+    }
+    return { x: pts[0].x, y: pts[0].y, ang: 0 };
+  }
+  var _fbCache = { key: '', data: null };
+  function fbKey() { var fc = formboardCfg(); return braidCacheKey() + '|fb|' + fc.radius + '|' + fc.sheet + '|' + (project.contactDepth || 0) + '|' + (project.backshell || 0); }
+  /* Раскладка формы: каждая логическая цепочка строится от уже поставленного конца
+     по направлениям из редактора, но с реальными длинами (мм). 1 единица = 1 мм. */
+  function formboardLayout() {
+    var key = fbKey();
+    if (_fbCache.data && _fbCache.key === key) return _fbCache.data;
+    var hs = harnessStats(), bd = harnessBraidData(), bcfg = braidCfg();
+    var scale = project.scale == null ? 5 : project.scale;
+    var out = { bundles: [], pos: {}, anchors: [], tiles: [], warnings: [], bbox: { x: 0, y: 0, w: 0, h: 0 }, cols: 1, rows: 1 };
+    var items = [];
+    hs.list.forEach(function (st, idx) {
+      var poly = (st.poly && st.poly.length >= 2) ? st.poly.slice() : null;
+      if (!poly) {
+        var na = hNodeById(st.endA), nb = hNodeById(st.endB);
+        poly = (na && nb) ? [{ id: st.endA, x: na.x, y: na.y }, { id: st.endB, x: nb.x, y: nb.y }] : null;
+      }
+      if (!poly) return;
+      var pts = poly.map(function (p) { return { id: p.id, x: p.x * scale, y: p.y * scale }; });
+      var realMm = Math.max(0, (st.length || 0) * 1000);
+      var geo = 0, lens = [];
+      for (var i = 0; i < pts.length - 1; i++) { var l = Math.hypot(pts[i + 1].x - pts[i].x, pts[i + 1].y - pts[i].y); lens.push(l); geo += l; }
+      var scaled = lens.map(function (l) { return geo > 0.01 ? realMm * (l / geo) : (lens.length ? realMm / lens.length : 0); });
+      var pack = braidPackWires(st.wires, bcfg.pitch, bcfg.alternate);
+      items.push({ id: st.id, idx: idx, st: st, endA: st.endA, endB: st.endB, pts: pts, scaled: scaled, realMm: realMm, outerD: pack.outerD || 0, mat: st.mat || '', label: 'Ж' + (idx + 1) });
+    });
+    if (!items.length) { _fbCache.key = key; _fbCache.data = out; return out; }
+    var pos = {}, placed = {}, adj = {};
+    items.forEach(function (it) { (adj[it.endA] = adj[it.endA] || []).push(it); (adj[it.endB] = adj[it.endB] || []).push(it); });
+    var startIt = items[0], startEnd = 'A';
+    for (var si = 0; si < items.length; si++) {
+      var nA = hNodeById(items[si].endA), nB = hNodeById(items[si].endB);
+      if (nA && nA.type === 'comp') { startIt = items[si]; startEnd = 'A'; break; }
+      if (nB && nB.type === 'comp') { startIt = items[si]; startEnd = 'B'; break; }
+    }
+    var rootId = startEnd === 'A' ? startIt.endA : startIt.endB;
+    pos[rootId] = { x: 0, y: 0 }; placed[rootId] = true;
+    var queue = [rootId], chains = {}, laid = {};
+    while (queue.length) {
+      var nid = queue.shift();
+      var list = adj[nid] || [];
+      for (var k = 0; k < list.length; k++) {
+        var it = list[k];
+        if (laid[it.id]) continue;
+        laid[it.id] = true;
+        var fromA = (it.endA === nid);
+        var otherId = fromA ? it.endB : it.endA;
+        var pts = fromA ? it.pts : it.pts.slice().reverse();
+        var lens = fromA ? it.scaled : it.scaled.slice().reverse();
+        var cur = pos[nid];
+        var chain = [{ id: nid, x: cur.x, y: cur.y }];
+        if (pos[otherId]) {
+          /* контур замкнут: изломы кладём по прямой между уже поставленными концами */
+          var tgt = pos[otherId];
+          var dx0 = tgt.x - cur.x, dy0 = tgt.y - cur.y, L0 = Math.hypot(dx0, dy0) || 1;
+          var acc = 0;
+          for (var i2 = 0; i2 < lens.length - 1; i2++) {
+            acc += lens[i2];
+            var frac = Math.min(1, acc / (it.realMm || L0));
+            var bp = { x: cur.x + dx0 * frac, y: cur.y + dy0 * frac };
+            pos[pts[i2 + 1].id] = bp;
+            chain.push({ id: pts[i2 + 1].id, x: bp.x, y: bp.y });
+          }
+          chain.push({ id: otherId, x: tgt.x, y: tgt.y });
+        } else {
+          for (var i = 0; i < lens.length; i++) {
+            var dx = pts[i + 1].x - pts[i].x, dy = pts[i + 1].y - pts[i].y;
+            var L = Math.hypot(dx, dy);
+            if (L < 1e-6) { dx = 1; dy = 0; L = 1; }
+            var nx = cur.x + dx / L * lens[i], ny = cur.y + dy / L * lens[i];
+            cur = { x: nx, y: ny };
+            pos[pts[i + 1].id] = cur;
+            chain.push({ id: pts[i + 1].id, x: nx, y: ny });
+          }
+          if (!placed[otherId]) { placed[otherId] = true; queue.push(otherId); }
+        }
+        chains[it.id] = chain;
+      }
+    }
+    /* компоненты, не входящие в жгуты — на своих местах относительно корня */
+    var rootNode = hNodeById(rootId);
+    var rootOrig = rootNode ? { x: rootNode.x * scale, y: rootNode.y * scale } : { x: 0, y: 0 };
+    hNodes().forEach(function (n) { if (!pos[n.id]) pos[n.id] = { x: n.x * scale - rootOrig.x, y: n.y * scale - rootOrig.y }; });
+
+    var bbox = { x: Infinity, y: Infinity, x2: -Infinity, y2: -Infinity };
+    function grow(x, y, m) { m = m || 0; if (x - m < bbox.x) bbox.x = x - m; if (y - m < bbox.y) bbox.y = y - m; if (x + m > bbox.x2) bbox.x2 = x + m; if (y + m > bbox.y2) bbox.y2 = y + m; }
+    out.bundles = items.map(function (it) {
+      var chain = chains[it.id] || it.pts.map(function (p) { return { id: p.id, x: pos[p.id].x, y: pos[p.id].y }; });
+      chain.forEach(function (p) { grow(p.x, p.y, Math.max(2, it.outerD / 2)); });
+      var m = it.mat ? hMatById(it.mat) : null;
+      return { id: it.id, label: it.label, pts: chain, realMm: it.realMm, outerD: it.outerD, mat: it.mat, matName: m ? hMatShortName(m) : '', manual: !!(it.st && it.st.lengthManual) };
+    });
+    out.anchors = hNodes().map(function (n) {
+      var p = pos[n.id]; if (!p) return null;
+      var isComp = n.type === 'comp';
+      if (isComp) grow(p.x, p.y, 24); else grow(p.x, p.y, 6);
+      return { id: n.id, type: n.type, x: p.x, y: p.y, comp: isComp ? n.comp : null, kind: n.kind || null };
+    }).filter(Boolean);
+
+    var shiftX = 8 - bbox.x, shiftY = 8 - bbox.y;
+    out.bundles.forEach(function (b) { b.pts.forEach(function (p) { p.x += shiftX; p.y += shiftY; }); });
+    out.anchors.forEach(function (a) { a.x += shiftX; a.y += shiftY; });
+    out.pos = {};
+    out.anchors.forEach(function (a) { out.pos[a.id] = { x: a.x, y: a.y }; });
+    bbox = { x: 8, y: 8, x2: bbox.x2 + shiftX, y2: bbox.y2 + shiftY };
+    out.bbox = { x: bbox.x, y: bbox.y, w: bbox.x2 - bbox.x, h: bbox.y2 - bbox.y };
+    var sh = fbSheet();
+    var cols = Math.max(1, Math.ceil((bbox.x2 + 8) / sh.w));
+    var rows = Math.max(1, Math.ceil((bbox.y2 + 8) / sh.tile));
+    out.cols = cols; out.rows = rows; out.tiles = [];
+    for (var rr = 0; rr < rows; rr++) for (var cc = 0; cc < cols; cc++) out.tiles.push({ col: cc, row: rr, x: cc * sh.w, y: rr * sh.tile, label: fbPanelLabel(cc, rr) });
+    out.sheet = sh.id;
+    _fbCache.key = key; _fbCache.data = out;
+    return out;
+  }
+  function fbBBox() {
+    var fb = formboardLayout();
+    return fb.bundles.length ? { x: fb.bbox.x * FB_PX, y: fb.bbox.y * FB_PX, w: fb.bbox.w * FB_PX, h: fb.bbox.h * FB_PX } : null;
+  }
+  function fbContentSvg(fb) {
+    var f = formboardCfg();
+    var s = '';
+    fb.bundles.forEach(function (b) {
+      var pts = b.pts;
+      var rad = f.radius > 0 ? f.radius : Math.max(6, Math.min(30, (b.outerD || 3) * 2.2));
+      var w = Math.max(2.4, b.outerD || 0);
+      var d = fbRoundPath(pts, rad);
+      s += '<path d="' + d + '" fill="none" stroke="#27323e" stroke-width="' + Math.round(w * 10) / 10 + '" stroke-linecap="round" stroke-linejoin="round"/>';
+      s += '<path d="' + d + '" fill="none" stroke="#9fb2c4" stroke-width="0.35" stroke-dasharray="2 2" opacity=".85"/>';
+      var m = fbMidPoint(pts);
+      var nx = -Math.sin(m.ang), ny = Math.cos(m.ang);
+      if (ny > 0) { nx = -nx; ny = -ny; }
+      var off = w / 2 + 4.4;
+      var lx = m.x + nx * off, ly = m.y + ny * off;
+      var txt = b.label + ' · ' + fmtN(b.realMm / 1000, 2) + ' м · Ø' + fmtN(b.outerD, 1) + (b.matName ? ' · ' + b.matName : '');
+      s += '<text x="' + Math.round(lx * 10) / 10 + '" y="' + Math.round(ly * 10) / 10 + '" text-anchor="middle" font-size="3.6" font-family="' + FB_FONT + '" fill="#11161c" stroke="#ffffff" stroke-width="1.6" paint-order="stroke" font-weight="600">' + esc(txt) + '</text>';
+    });
+    fb.anchors.forEach(function (a) {
+      if (a.type === 'comp') {
+        var c = a.comp, w = 46, h = 28;
+        s += '<g><rect x="' + (a.x - w / 2) + '" y="' + (a.y - h / 2) + '" width="' + w + '" height="' + h + '" rx="4" fill="#ffffff" stroke="#1a1f26" stroke-width="0.8"/>' +
+          '<text x="' + a.x + '" y="' + (a.y - 1.5) + '" text-anchor="middle" font-size="5.4" font-weight="700" font-family="' + FB_FONT + '" fill="#11161c">' + esc(c.ref || '—') + '</text>' +
+          '<text x="' + a.x + '" y="' + (a.y + 5.6) + '" text-anchor="middle" font-size="3.2" font-family="' + FB_FONT + '" fill="#4a5560">' + esc(shortName(c.name || (LIB[c.type] && LIB[c.type].name) || '', 20)) + '</text></g>';
+      } else {
+        var nd = hNodeById(a.id);
+        var legs = nd ? hPointLegs(nd).length : 0;
+        var isBranch = legs >= 3;
+        s += '<circle cx="' + a.x + '" cy="' + a.y + '" r="' + (isBranch ? 4.6 : 3.4) + '" fill="#ffffff" stroke="#1a1f26" stroke-width="0.8"/>';
+        if (isBranch) s += '<text x="' + (a.x + 6) + '" y="' + (a.y - 4) + '" font-size="3.6" font-weight="700" font-family="' + FB_FONT + '" fill="#11161c" stroke="#ffffff" stroke-width="1.4" paint-order="stroke">' + esc(hBranchLabel({ id: a.id })) + '</text>';
+        else if (a.kind === 'butt') s += '<text x="' + (a.x + 6) + '" y="' + (a.y - 4) + '" font-size="3.2" font-family="' + FB_FONT + '" fill="#4a5560" stroke="#ffffff" stroke-width="1.2" paint-order="stroke">сросток</text>';
+      }
+    });
+    return s;
+  }
+  function renderFormboard() {
+    var fb = formboardLayout();
+    if (!fb.bundles.length) {
+      layerWires().innerHTML = '';
+      layerComps().innerHTML = '<text x="0" y="0" fill="#8ea0b6" font-size="14" font-family="' + FB_FONT + '">Жгуты не созданы — включите «Жгуты», соедините узлы, затем вернитесь к форме жгута.</text>';
+      layerOverlay().innerHTML = '';
+      refreshTransform();
+      renderStatus();
+      return;
+    }
+    var tiles = '';
+    var shC = fbSheet();
+    fb.tiles.forEach(function (t) {
+      tiles += '<rect x="' + t.x + '" y="' + t.y + '" width="' + shC.w + '" height="' + shC.tile + '" fill="#f8fafc" stroke="#8fa2b5" stroke-width="0.6"/>';
+      tiles += '<text x="' + (t.x + 5) + '" y="' + (t.y + 9) + '" font-size="5" font-weight="700" font-family="' + FB_FONT + '" fill="#5b6b7c">' + t.label + '</text>';
+      tiles += '<text x="' + (t.x + 15) + '" y="' + (t.y + 9) + '" font-size="3" font-family="' + FB_FONT + '" fill="#8a99a8">форма жгута 1:1</text>';
+    });
+    layerWires().innerHTML = '<g transform="scale(' + FB_PX + ')">' + tiles + fbContentSvg(fb) + '</g>';
+    layerComps().innerHTML = '';
+    layerOverlay().innerHTML = '';
+    refreshTransform();
+    renderStatus();
+  }
+  function buildFormboardPages(baseIdx, total) {
+    var fb = formboardLayout();
+    if (!fb.bundles.length) return [];
+    baseIdx = baseIdx || 0; total = total || fb.tiles.length;
+    var root = canonicalProject();
+    var sh = fbSheet();
+    var out = [];
+    fb.tiles.forEach(function (t, i) {
+      var clip = 'fbclip' + i;
+      var s = '<svg class="pdf-sheet fb-sheet" data-sheet="' + sh.id + '" xmlns="http://www.w3.org/2000/svg" width="' + sh.w + 'mm" height="' + sh.h + 'mm" viewBox="0 0 ' + sh.w + ' ' + sh.h + '">';
+      s += '<defs><clipPath id="' + clip + '"><rect x="0" y="0" width="' + sh.w + '" height="' + sh.tile + '"/></clipPath></defs>';
+      s += '<rect width="' + sh.w + '" height="' + sh.h + '" fill="#ffffff"/>';
+      s += '<g clip-path="url(#' + clip + ')"><g transform="translate(' + (-t.x) + ',' + (-t.y) + ')">' + fbContentSvg(fb) + '</g></g>';
+      s += '<rect x="0" y="0" width="' + sh.w + '" height="' + sh.tile + '" fill="none" stroke="#1a1f26" stroke-width="0.4"/>';
+      var y0 = sh.tile;
+      s += '<line x1="0" y1="' + y0 + '" x2="' + sh.w + '" y2="' + y0 + '" stroke="#1a1f26" stroke-width="0.5"/>';
+      s += '<text x="3" y="' + (y0 + 8) + '" font-size="4.6" font-weight="700" font-family="' + FB_FONT + '" fill="#11161c">' + esc(root.title || 'Без названия') + (root.car ? ' · ' + esc(root.car) : '') + '</text>';
+      s += '<text x="3" y="' + (y0 + 14) + '" font-size="3.2" font-family="' + FB_FONT + '" fill="#4a5560">Форма жгута 1:1 · панель ' + t.label + ' · лист ' + (baseIdx + i + 1) + ' / ' + total + ' · SportWire Studio v' + esc(APP_VERSION) + '</text>';
+      s += '<text x="' + (sh.w - 3) + '" y="' + (y0 + 8) + '" text-anchor="end" font-size="4.6" font-weight="700" font-family="' + FB_FONT + '" fill="#11161c">' + t.label + '</text>';
+      s += '<text x="' + (sh.w - 3) + '" y="' + (y0 + 14) + '" text-anchor="end" font-size="3.2" font-family="' + FB_FONT + '" fill="#4a5560">' + esc(root.date || new Date().toLocaleDateString('ru-RU')) + (root.author ? ' · ' + esc(root.author) : '') + ' · масштаб 1:1</text>';
+      s += '</svg>';
+      out.push(s);
+    });
+    return out;
+  }
+  function formboardSummaryHtml(fb) {
+    var f = formboardCfg();
+    var sh = fbSheet();
+    var tiles = fb.tiles.map(function (t) { return t.label; }).join(', ');
+    return '<div class="kv"><span class="k">Панелей ' + sh.name.split(' ')[0] + ' (1:1)</span><span class="v">' + fb.tiles.length + (fb.tiles.length ? ' · ' + tiles : '') + '</span></div>' +
+      '<div class="kv"><span class="k">Габарит формы</span><span class="v">' + fmtN(fb.bbox.w, 0) + ' × ' + fmtN(fb.bbox.h, 0) + ' мм</span></div>' +
+      '<div class="kv"><span class="k">Радиус изгиба</span><span class="v">' + (f.radius > 0 ? fmtN(f.radius, 0) + ' мм' : 'авто (2,2 Ø)') + '</span></div>' +
+      '<div class="pal-hint">Форма строится по реальным длинам жгутов (ручным или по геометрии) и диаметрам пучков; 1 мм формы = 1 мм на печати. Лист ' + sh.name + ': поле ' + sh.w + ' × ' + sh.tile + ' мм + полоса подвала. Панели стыкуются по меткам.</div>';
+  }
+
+  /* =====================================================================
+     Этап 3 «Паритет по совместной работе»: ревизии-снапшоты, чек-лист сборки,
+     HTML-отчёт (read-only), каталог разъёмов/контактов, MCP-инструменты.
+     ===================================================================== */
+
+  /* ---------- ревизии проекта (локальные снапшоты) ---------- */
+  var REVS_KEY = 'sportwire.revisions.v1';
+  var REV_MAX = 40;
+  function revsProjectKey() {
+    if (currentProjectId) return 'p:' + currentProjectId;
+    return 't:' + ((project.title || '').trim().toLowerCase() || 'draft');
+  }
+  function loadAllRevisions() {
+    try {
+      var raw = localStorage.getItem(REVS_KEY);
+      var o = raw ? JSON.parse(raw) : {};
+      return (o && typeof o === 'object' && !Array.isArray(o)) ? o : {};
+    } catch (e) { return {}; }
+  }
+  function saveAllRevisions(all) {
+    try { localStorage.setItem(REVS_KEY, JSON.stringify(all)); return true; } catch (e) { return false; }
+  }
+  function projectRevisions() {
+    var all = loadAllRevisions();
+    var list = all[revsProjectKey()];
+    return Array.isArray(list) ? list : [];
+  }
+  function revStatsOf(obj) {
+    obj = obj || {};
+    var h = obj.harness || {};
+    return {
+      comps: (obj.components || []).length,
+      wires: (obj.wires || []).length,
+      segs: (h.segments || []).length,
+      nodes: (h.nodes || []).length
+    };
+  }
+  function createRevision(name, note) {
+    var all = loadAllRevisions(), key = revsProjectKey();
+    var list = Array.isArray(all[key]) ? all[key] : [];
+    var data;
+    try { data = serialize(); } catch (e) { data = JSON.stringify(canonicalProject()); }
+    var obj;
+    try { obj = JSON.parse(data); } catch (e) { obj = {}; }
+    var at = new Date().toISOString();
+    var defName = 'Ревизия ' + (list.length + 1) + ' · ' + new Date().toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+    var rec = { id: uid('rv'), name: (String(name || '').trim() || defName), note: String(note || '').trim(), at: at, data: data, stats: revStatsOf(obj) };
+    list.unshift(rec);
+    if (list.length > REV_MAX) list = list.slice(0, REV_MAX);
+    all[key] = list;
+    if (!saveAllRevisions(all)) { toast('Не удалось сохранить ревизию: недостаточно места в хранилище', 'err'); return null; }
+    return rec;
+  }
+  function deleteRevision(id) {
+    var all = loadAllRevisions(), key = revsProjectKey();
+    var list = Array.isArray(all[key]) ? all[key] : [];
+    var n = list.length;
+    list = list.filter(function (r) { return r.id !== id; });
+    all[key] = list; saveAllRevisions(all);
+    return list.length !== n;
+  }
+  function restoreRevision(id) {
+    var rec = projectRevisions().filter(function (r) { return r.id === id; })[0];
+    if (!rec) { toast('Ревизия не найдена', 'err'); return false; }
+    var obj;
+    try { obj = JSON.parse(rec.data); } catch (e) { toast('Ревизия повреждена', 'err'); return false; }
+    try {
+      createRevision('Авто перед откатом', 'Снимок состояния перед восстановлением «' + rec.name + '»');
+      applyLoaded(obj, { projectId: currentProjectId });
+      projectDirty = true; scheduleAutosave();
+      state.revDiff = null; state.revDel = null; state.revRestore = null;
+      setRightTab('revs'); openRightPanel('revs');
+      renderAll(); renderStatus();
+      toast('Восстановлена ревизия «' + rec.name + '»', 'ok');
+      return true;
+    } catch (e) { toast('Не удалось восстановить ревизию', 'err'); return false; }
+  }
+  function revDiffLines(a, b) {
+    var out = [];
+    function mapOf(arr) { var m = {}; (arr || []).forEach(function (x) { if (x && x.id) m[x.id] = x; }); return m; }
+    var refs = {};
+    (a.components || []).forEach(function (c) { refs[c.id] = c.ref || c.name || c.id; });
+    (b.components || []).forEach(function (c) { if (!refs[c.id]) refs[c.id] = c.ref || c.name || c.id; });
+    function epTxt(ep) { return ep ? ((ep.c ? (refs[ep.c] || ep.c) : (ep.w || '?')) + ':' + (ep.p || '')) : '?'; }
+    function wTxt(w) { return w.label || w.id; }
+    function typeName(t) { return (LIB[t] && LIB[t].name) || t; }
+    var ca = mapOf(a.components), cb = mapOf(b.components);
+    var i, id;
+    for (id in cb) if (!ca[id]) out.push({ k: 'add', t: '+ Компонент ' + (cb[id].ref || cb[id].name) + ' (' + typeName(cb[id].type) + ')' });
+    for (id in ca) if (!cb[id]) out.push({ k: 'del', t: '− Компонент ' + (ca[id].ref || ca[id].name) + ' (' + typeName(ca[id].type) + ')' });
+    for (id in ca) if (cb[id] && (ca[id].ref !== cb[id].ref || ca[id].name !== cb[id].name || ca[id].type !== cb[id].type || (ca[id].rot || 0) !== (cb[id].rot || 0))) out.push({ k: 'chg', t: '~ Компонент ' + (ca[id].ref || ca[id].name) + ' изменён' });
+    var wa = mapOf(a.wires), wb = mapOf(b.wires);
+    function wKey(w) { return [w.label || '', epTxt(w.a), epTxt(w.b), w.gauge, w.colorName || ''].join('|'); }
+    for (id in wb) if (!wa[id]) out.push({ k: 'add', t: '+ Провод ' + wTxt(wb[id]) + ': ' + epTxt(wb[id].a) + ' → ' + epTxt(wb[id].b) });
+    for (id in wa) if (!wb[id]) out.push({ k: 'del', t: '− Провод ' + wTxt(wa[id]) + ': ' + epTxt(wa[id].a) + ' → ' + epTxt(wa[id].b) });
+    for (id in wa) if (wb[id] && wKey(wa[id]) !== wKey(wb[id])) out.push({ k: 'chg', t: '~ Провод ' + wTxt(wb[id]) + ' изменён' });
+    var sa = mapOf((a.harness || {}).segments), sb = mapOf((b.harness || {}).segments);
+    for (id in sb) if (!sa[id]) out.push({ k: 'add', t: '+ Участок жгута добавлен' });
+    for (id in sa) if (!sb[id]) out.push({ k: 'del', t: '− Участок жгута удалён' });
+    for (id in sa) if (sb[id]) {
+      if ((sa[id].lenM || 0) !== (sb[id].lenM || 0)) out.push({ k: 'chg', t: '~ Длина жгута: ' + (sa[id].lenM ? fmtN(sa[id].lenM, 2) + ' м' : 'авто') + ' → ' + (sb[id].lenM ? fmtN(sb[id].lenM, 2) + ' м' : 'авто') });
+      else if ((sa[id].mat || '') !== (sb[id].mat || '')) out.push({ k: 'chg', t: '~ Материал жгута изменён' });
+    }
+    if (JSON.stringify(a.pricing || {}) !== JSON.stringify(b.pricing || {})) out.push({ k: 'chg', t: '~ Цены и наценка изменены' });
+    if ((a.title || '') !== (b.title || '')) out.push({ k: 'chg', t: '~ Название: «' + (a.title || '') + '» → «' + (b.title || '') + '»' });
+    if ((a.car || '') !== (b.car || '')) out.push({ k: 'chg', t: '~ Автомобиль: «' + (a.car || '') + '» → «' + (b.car || '') + '»' });
+    if ((a.author || '') !== (b.author || '')) out.push({ k: 'chg', t: '~ Автор изменён' });
+    return out;
+  }
+  function revDiffHtml(id) {
+    var rec = projectRevisions().filter(function (r) { return r.id === id; })[0];
+    if (!rec) return '';
+    var a, b;
+    try { a = JSON.parse(rec.data); } catch (e) { return '<div class="rev-diff empty">Ревизия повреждена</div>'; }
+    try { b = JSON.parse(serialize()); } catch (e) { b = canonicalProject(); }
+    var lines = revDiffLines(a, b);
+    if (!lines.length) return '<div class="rev-diff empty">Изменений нет — ревизия совпадает с текущим проектом.</div>';
+    var more = 0;
+    if (lines.length > 40) { more = lines.length - 40; lines = lines.slice(0, 40); }
+    return '<div class="rev-diff">' + lines.map(function (l) { return '<div class="' + l.k + '">' + esc(l.t) + '</div>'; }).join('') + (more ? '<div class="chg">…ещё изменений: ' + more + '</div>' : '') + '</div>';
+  }
+  function renderRevisions() {
+    var el = $('#inspector');
+    var list = projectRevisions();
+    var cur = canonicalProject();
+    var st = revStatsOf(cur);
+    var html = '';
+    html += section('Ревизии проекта',
+      '<div class="rev-new">' +
+        '<input class="input" id="revName" placeholder="Название ревизии (необязательно)" maxlength="80" spellcheck="false">' +
+        '<input class="input" id="revNote" placeholder="Комментарий (необязательно)" maxlength="200" spellcheck="false">' +
+        '<button class="btn primary wide" type="button" data-act="revCreate">+ Создать ревизию</button>' +
+      '</div>' +
+      '<div class="pal-hint">Снимок проекта хранится локально (до ' + REV_MAX + ' ревизий на проект) — офлайн, без сервера. Сравните с текущим состоянием или откатитесь; перед откатом автоматически создаётся снимок «Авто перед откатом».</div>') +
+      section('Текущее состояние', kv('Компонентов', st.comps) + kv('Проводов', st.wires) + kv('Участков жгута', st.segs));
+    if (!list.length) {
+      html += '<div class="spec-empty">Ревизий пока нет. Создайте снимок кнопкой выше — например, перед крупной правкой схемы.</div>';
+    } else {
+      html += '<div class="rev-list">';
+      list.forEach(function (r) {
+        var rs = r.stats || revStatsOf({});
+        var open = state.revDiff === r.id;
+        html += '<div class="rev-row' + (open ? ' open' : '') + '">' +
+          '<div class="rev-head"><div class="rev-title"><div class="rev-name">' + esc(r.name) + '</div>' +
+          '<div class="rev-meta">' + esc(fmtProjectDate(r.at)) + ' · ' + rs.comps + ' комп. · ' + rs.wires + ' пров. · ' + rs.segs + ' уч.' + (r.note ? ' · ' + esc(r.note) : '') + '</div></div></div>' +
+          '<div class="rev-actions">' +
+            '<button class="btn ghost" type="button" data-act="revDiff" data-rev="' + esc(r.id) + '">' + (open ? 'Скрыть' : 'Сравнить') + '</button>' +
+            '<button class="btn ghost" type="button" data-act="revRestore" data-rev="' + esc(r.id) + '">' + (state.revRestore === r.id ? 'Точно откатить?' : 'Откатить') + '</button>' +
+            '<button class="btn danger" type="button" data-act="revDelete" data-rev="' + esc(r.id) + '">' + (state.revDel === r.id ? 'Удалить?' : 'Удалить') + '</button>' +
+          '</div>' +
+          (open ? revDiffHtml(r.id) : '') +
+        '</div>';
+      });
+      html += '</div>';
+    }
+    el.innerHTML = html;
+  }
+
+  /* ---------- чек-лист сборки ---------- */
+  function buildChecklist() {
+    var cl = buildCutList();
+    var hs = harnessStats();
+    var bd = harnessBraidData();
+    var stages = [];
+    var perComp = {};
+    project.wires.forEach(function (w) {
+      ['a', 'b'].forEach(function (side) {
+        var ep = w[side];
+        if (ep && ep.c && compById(ep.c)) (perComp[ep.c] = perComp[ep.c] || []).push({ label: w.label || 'W', pin: ep.p });
+      });
+    });
+    stages.push({ id: 'cut', title: 'Нарезка проводов', items: cl.rows.map(function (r) {
+      return { id: 'cut:' + r.wireId, text: 'Нарезать ' + r.label + ' — ' + gaugeLabel(r.gauge) + ' ' + r.colorName + ', ' + fmtN(r.len, 2) + ' м' };
+    }) });
+    stages.push({ id: 'strip', title: 'Зачистка концов', items: cl.rows.filter(function (r) { return (r.stripA || 0) + (r.stripB || 0) > 0; }).map(function (r) {
+      return { id: 'strip:' + r.wireId, text: 'Зачистить ' + r.label + ' — ' + fmtN(r.stripA || 0, 0) + ' / ' + fmtN(r.stripB || 0, 0) + ' мм' };
+    }) });
+    var crimp = [], insert = [];
+    project.components.forEach(function (c) {
+      var list = perComp[c.id] || [];
+      if (!list.length) return;
+      var nm = c.ref || c.name || c.id;
+      crimp.push({ id: 'crimp:' + c.id, text: 'Обжать контакты ' + nm + ' — ' + list.length + ' шт.' });
+      var pins = list.map(function (x) { return x.label + '→' + x.pin; });
+      insert.push({ id: 'insert:' + c.id, text: 'Вставить в колодку ' + nm + ': ' + pins.slice(0, 8).join(', ') + (pins.length > 8 ? ' …' : '') });
+    });
+    stages.push({ id: 'crimp', title: 'Обжим контактов', items: crimp });
+    stages.push({ id: 'insert', title: 'Вставка в колодки', items: insert });
+    stages.push({ id: 'bundle', title: 'Сборка жгутов', items: hs.list.map(function (st, i) {
+      var d = bundlePackOuterD(st, bd);
+      return { id: 'bundle:' + st.id, text: 'Собрать и уложить жгут Ж' + (i + 1) + ' — ' + fmtN(st.length, 2) + ' м, ' + st.count + ' пров., Ø' + fmtN(d, 1) + ' мм' + (st.mat ? ', ' + hMatShortName(hMatById(st.mat)) : ', без материала') };
+    }) });
+    stages.push({ id: 'ring', title: 'Прозвонка', items: cl.rows.map(function (r) {
+      return { id: 'ring:' + r.wireId, text: 'Прозвонить ' + r.label + ': ' + r.from + ' ↔ ' + r.to };
+    }) });
+    var chk = runChecks();
+    stages.push({ id: 'final', title: 'Финальная проверка', items: [
+      { id: 'final:drc', text: 'Разобрать замечания проверок (сейчас: ' + chk.length + ')' },
+      { id: 'final:mark', text: 'Промаркировать провода и разъёмы по схеме' }
+    ] });
+    var bc = (project.buildCheck && typeof project.buildCheck === 'object') ? project.buildCheck : {};
+    var total = 0, done = 0;
+    stages.forEach(function (s) {
+      s.total = s.items.length; s.done = 0;
+      s.items.forEach(function (it) { it.done = !!(bc[it.id] && bc[it.id].done); if (it.done) { s.done++; done++; } total++; });
+    });
+    return { stages: stages, total: total, done: done, pct: total ? Math.round(done / total * 100) : 0 };
+  }
+  function setChecklistItem(id, done) {
+    if (!id) return;
+    if (!project.buildCheck || typeof project.buildCheck !== 'object') project.buildCheck = {};
+    if (done) project.buildCheck[id] = { done: true, at: new Date().toISOString() };
+    else delete project.buildCheck[id];
+    projectDirty = true; scheduleAutosave(); renderStatus();
+  }
+  function renderBuildChecklist() {
+    var el = $('#inspector');
+    var cl = buildChecklist();
+    var hideDone = !!state.clHideDone;
+    var html = '';
+    html += section('Чек-лист сборки',
+      '<div class="cl-top">' +
+        '<div class="cl-stat"><b>' + cl.done + '</b> из ' + cl.total + ' · готово ' + cl.pct + ' %</div>' +
+        '<div class="cl-bar"><i style="width:' + cl.pct + '%"></i></div>' +
+        '<div class="cl-actions">' +
+          '<button class="btn ghost" type="button" data-act="clHide">' + (hideDone ? 'Показать все' : 'Скрыть выполненные') + '</button>' +
+          '<button class="btn ghost" type="button" data-act="clReset"' + (cl.done ? '' : ' disabled') + '>Сбросить отметки</button>' +
+        '</div>' +
+      '</div>' +
+      '<div class="pal-hint">Шаги строятся автоматически из нарезки, спецификации и жгутов. Отметки хранятся в проекте (офлайн) и сохраняются вместе с ним.</div>');
+    if (!cl.total) { html += '<div class="spec-empty">Пока нечего собирать: добавьте провода и жгуты на схему.</div>'; el.innerHTML = html; return; }
+    cl.stages.forEach(function (s) {
+      if (!s.items.length) return;
+      var items = s.items.filter(function (it) { return !hideDone || !it.done; });
+      if (!items.length) return;
+      html += '<div class="cl-stage"><div class="cl-stage-h"><span>' + esc(s.title) + '</span><span>' + s.done + ' / ' + s.total + '</span></div>';
+      items.forEach(function (it) {
+        html += '<label class="cl-item' + (it.done ? ' done' : '') + '"><input type="checkbox" data-cl="' + esc(it.id) + '"' + (it.done ? ' checked' : '') + '><span>' + esc(it.text) + '</span></label>';
+      });
+      html += '</div>';
+    });
+    if (hideDone && cl.done === cl.total) html += '<div class="spec-empty">Все пункты выполнены! Нажмите «Показать все», чтобы увидеть список целиком.</div>';
+    el.innerHTML = html;
+  }
+  function buildChecklistPdfPages(hasTB) {
+    var cl = buildChecklist();
+    if (!cl.total) return [];
+    var cols = [{ t: '№', w: 40, a: 'l' }, { t: 'Отметка', w: 110, a: 'l' }, { t: 'Операция', w: 978, a: 'l' }];
+    var rows = [], n = 0;
+    cl.stages.forEach(function (s) {
+      if (!s.items.length) return;
+      rows.push({ group: s.title + ' — выполнено ' + s.done + ' из ' + s.total });
+      s.items.forEach(function (it) { n++; rows.push([String(n), it.done ? '✓ сделано' : '☐', it.text]); });
+    });
+    rows.push({ total: true, cells: ['', '', 'Итого: ' + cl.done + ' из ' + cl.total + ' (' + cl.pct + ' %)'] });
+    rows.push({ note: 'Отметки на момент экспорта: ' + new Date().toLocaleString('ru-RU') + '. Чек-лист формируется автоматически из нарезки, жгутов и проверок.' });
+    return pdfPaginate(cols, rows, hasTB, 'Чек-лист сборки');
+  }
+
+  /* ---------- HTML-отчёт (read-only, автономный файл для пересылки) ---------- */
+  function buildShareHtml() {
+    var root = canonicalProject();
+    var pages = [];
+    /* текущий вид = раскладка/схема; если открыты «Жгуты» — его заменит лист «Жгуты» ниже, без дубля */
+    if (state.viewMode !== 'harness' && hasExportContent()) {
+      try { var curSv = buildCurrentSVG(); if (curSv) pages.push(curSv); } catch (e) { }
+    }
+    if (project.components.length || hNodes().length) {
+      try { pages.push(buildHarnessSVG()); } catch (e) { }
+    }
+    var tbl = buildProductionPages({ current: false, harness: false, spec: true, cutlist: true, checklist: true, formboard: false, titleBlock: true });
+    tbl.forEach(function (p) { pages.push(p); });
+    var hs = harnessStats(), totalLen = 0;
+    hs.list.forEach(function (st) { totalLen += st.length; });
+    var bom = null; try { bom = buildBom(); } catch (e) { }
+    var meta = [
+      ['Проект', (root.title || 'Без названия') + (root.car ? ' · ' + root.car : '')],
+      ['Автор / дата', (root.author || '—') + ' · ' + (root.date || '—')],
+      ['Состав', project.components.length + ' компонентов · ' + project.wires.length + ' проводов · ' + hs.list.length + ' жгутов · ' + fmtN(totalLen, 2) + ' м жгутов'],
+      ['Спецификация', bom ? ('итого ' + fmtN(bom.total, 0) + ' ₽ (наценка ' + fmtN(bom.markupPct || 0, 0) + ' %)') : '—'],
+      ['Проверки', runChecks().length + ' замечаний'],
+      ['Сформировано', new Date().toLocaleString('ru-RU') + ' · SportWire Studio v' + APP_VERSION]
+    ];
+    var css = ':root{color-scheme:light}html,body{margin:0;padding:0}body{background:#e8edf2;color:#1a1f26;font-family:"Segoe UI",Inter,Arial,sans-serif}' +
+      '.rwrap{max-width:1240px;margin:0 auto;padding:24px 16px 60px}' +
+      '.rhead{background:#fff;border-radius:12px;padding:22px 26px;box-shadow:0 6px 24px rgba(0,0,0,.08);margin-bottom:16px}' +
+      '.rhead h1{margin:0 0 6px;font-size:24px;line-height:1.2}' +
+      '.rhead .rsub{color:#5a6570;font-size:13px;margin-bottom:16px}' +
+      '.rmeta{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:7px 24px;font-size:13px;line-height:1.45}' +
+      '.rmeta b{color:#5a6570;font-weight:600;margin-right:6px}' +
+      '.rnote{margin-top:14px;padding:9px 12px;border-radius:8px;background:#fff5eb;color:#7a4a12;font-size:12px;line-height:1.5}' +
+      '.rpage{background:#fff;border-radius:10px;box-shadow:0 4px 18px rgba(0,0,0,.08);margin:14px 0;padding:8px;overflow:hidden}' +
+      '.rpage svg{display:block;width:100%;height:auto;margin:0 auto;max-width:100%}' +
+      '.rfoot{text-align:center;color:#7b8794;font-size:12px;margin-top:18px}' +
+      '@media print{body{background:#fff}.rhead{box-shadow:none;border-radius:0;padding:0 0 10px;border-bottom:1px solid #cfd7df}.rpage{box-shadow:none;border-radius:0;padding:0;margin:0;page-break-after:always;break-after:page}.rnote{display:none}.rwrap{padding:0;max-width:none}}';
+    var h = '<!DOCTYPE html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>' + esc((root.title || 'SportWire') + ' — отчёт') + '</title><style>' + css + '</style></head><body><div class="rwrap">';
+    h += '<div class="rhead"><h1>' + esc(root.title || 'Без названия') + (root.car ? ' · ' + esc(root.car) : '') + '</h1><div class="rsub">Отчёт по проекту электропроводки · только для просмотра</div><div class="rmeta">';
+    meta.forEach(function (m) { h += '<div><b>' + esc(m[0]) + ':</b>' + esc(m[1]) + '</div>'; });
+    h += '</div><div class="rnote">Это статичный HTML-отчёт: открывается в любом браузере без SportWire Studio и не требует сервера. Файл можно переслать, распечатать или опубликовать как страницу. Исходный проект в нём не редактируется.</div></div>';
+    pages.forEach(function (p) { h += '<div class="rpage">' + p + '</div>'; });
+    h += '<div class="rfoot">SportWire Studio v' + esc(APP_VERSION) + ' · ' + esc(root.title || '') + ' · сформировано ' + esc(new Date().toLocaleString('ru-RU')) + '</div>';
+    h += '</div></body></html>';
+    return h;
+  }
+  function exportShareHtml() {
+    try {
+      var html = buildShareHtml();
+      saveFile((projName() || 'SportWire') + ' — отчёт.html', html, 2);
+    } catch (e) { toast('Не удалось собрать HTML-отчёт: ' + e.message, 'err'); }
+  }
+
+  /* ---------- каталог разъёмов и контактов ---------- */
+  var _catSearch = '';
+  function catalogEntries() {
+    var arr = [];
+    Object.keys(LIB).forEach(function (id) {
+      var d = LIB[id];
+      if (!d || String(d.cat) !== 'Соединитель') return;
+      arr.push({
+        id: id, name: d.name || id, series: d.series || (d.ss34 ? 'SUPERSEAL' : (d.custom ? 'Свои' : 'Прочие')),
+        pins: d.pins ? d.pins.length : 0,
+        gaugeMin: d.gaugeMin != null ? d.gaugeMin : null, gaugeMax: d.gaugeMax != null ? d.gaugeMax : null,
+        custom: !!d.custom, used: project.components.filter(function (c) { return c.type === id; }).length
+      });
+    });
+    arr.sort(function (a, b) { return String(a.series).localeCompare(String(b.series)) || a.name.localeCompare(b.name); });
+    return arr;
+  }
+  function catalogBodyHtml() {
+    var q = _catSearch.trim().toLowerCase();
+    var list = catalogEntries().filter(function (e) {
+      if (!q) return true;
+      return (e.name + ' ' + e.series + ' ' + e.id).toLowerCase().indexOf(q) >= 0;
+    });
+    if (!list.length) return '<div class="spec-empty">Ничего не найдено по запросу «' + esc(_catSearch) + '».</div>';
+    var groups = {}, order = [];
+    list.forEach(function (e) { if (!groups[e.series]) { groups[e.series] = []; order.push(e.series); } groups[e.series].push(e); });
+    var h = '';
+    order.forEach(function (ser) {
+      h += '<div class="cat-group"><div class="cat-group-h">' + esc(ser) + ' <span>' + groups[ser].length + '</span></div>';
+      groups[ser].forEach(function (e) {
+        var gr = (e.gaugeMin != null && e.gaugeMax != null) ? (String(e.gaugeMin).replace('.', ',') + '–' + String(e.gaugeMax).replace('.', ',') + ' мм²') : '—';
+        h += '<div class="cat-row"><div class="cat-name">' + esc(e.name) + '<i>' + e.pins + ' конт. · ' + esc(gr) + (e.custom ? ' · свой' : '') + (e.used ? ' · на схеме: ' + e.used : '') + '</i></div>' +
+          '<button class="btn ghost" type="button" data-cat-add="' + esc(e.id) + '">Добавить на схему</button></div>';
+      });
+      h += '</div>';
+    });
+    return h;
+  }
+  function renderCatalogBody() {
+    var body = document.getElementById('catBody');
+    if (body) body.innerHTML = catalogBodyHtml();
+    var hint = document.getElementById('catHint');
+    if (hint) hint.textContent = 'В каталоге: ' + catalogEntries().length + ' типов разъёмов (в т.ч. свои из импорта).';
+  }
+  function renderCatalogModal() { _catSearch = ''; var s = document.getElementById('catSearch'); if (s) s.value = ''; renderCatalogBody(); }
+  function openCatalogModal() {
+    var dlg = document.getElementById('catalogModal'); if (!dlg) return;
+    renderCatalogModal(); dlg.hidden = false;
+  }
+  function closeCatalogModal() { var d = document.getElementById('catalogModal'); if (d) d.hidden = true; }
+  function catalogFreeSpot(w, h) {
+    var rect = board.getBoundingClientRect();
+    var cx = (rect.width / 2 - state.pan.x) / state.zoom, cy = (rect.height / 2 - state.pan.y) / state.zoom;
+    for (var ring = 0; ring < 8; ring++) {
+      for (var i = 0; i < 8; i++) {
+        var x = snap(cx - w / 2 + ((i % 4) - 1.5) * (w + 70) + ring * 44), y = snap(cy - h / 2 + (Math.floor(i / 4) - 0.5) * (h + 90) + ring * 34);
+        var hit = project.components.some(function (c) {
+          var cw = (LIB[c.type] && LIB[c.type].w) || 160, ch = (LIB[c.type] && LIB[c.type].h) || 100;
+          return !(x + w < c.x - 20 || x > c.x + cw + 20 || y + h < c.y - 20 || y > c.y + ch + 20);
+        });
+        if (!hit) return { x: x, y: y };
+      }
+    }
+    return { x: snap(cx - w / 2), y: snap(cy - h / 2) };
+  }
+  function catalogAddComponent(id) {
+    var d = LIB[id]; if (!d) { toast('Тип не найден', 'err'); return null; }
+    var w = d.w || 160, h = d.h || 100;
+    var spot = catalogFreeSpot(w, h);
+    try {
+      var c = addComponent(id, spot.x + w / 2, spot.y + h / 2);
+      renderCatalogBody();
+      toast('Добавлен на схему: ' + (c.ref || c.name), 'ok');
+      return c;
+    } catch (e) { toast('Не удалось добавить компонент: ' + e.message, 'err'); return null; }
+  }
+  function catalogImportDefs(defs) {
+    var created = 0;
+    (defs || []).forEach(function (def) {
+      if (!def || typeof def !== 'object') return;
+      var name = String(def.name || def['название'] || '').trim();
+      if (!name) return;
+      var ids = [];
+      var srcPins = (def.pins != null) ? def.pins : def['контакты'];
+      if (Array.isArray(srcPins)) ids = srcPins.map(function (p) { return typeof p === 'string' ? p : String((p && (p.id || p.name)) || ''); }).filter(Boolean);
+      else if (typeof srcPins === 'string' && /^\s*\d+\s*$/.test(srcPins)) { var nS = parseInt(srcPins, 10) || 0; for (var j = 1; j <= nS; j++) ids.push(String(j)); }
+      else if (typeof srcPins === 'string') ids = srcPins.split(/[;,\s|]+/).map(function (x) { return x.trim(); }).filter(Boolean);
+      else if (srcPins != null) { var n = parseInt(srcPins, 10) || 0; for (var i = 1; i <= n; i++) ids.push(String(i)); }
+      if (!ids.length) return;
+      var cols = parseInt(def.cols, 10) || Math.min(ids.length, 6);
+      if (cols < 1) cols = 1;
+      var rows = parseInt(def.rows, 10) || Math.ceil(ids.length / cols);
+      if (rows < 1) rows = 1;
+      var slug = name.toLowerCase().replace(/[^a-zа-я0-9]+/gi, '_').replace(/^_+|_+$/g, '').slice(0, 24) || 'conn';
+      var id = 'cat_' + slug + '_' + ids.length;
+      while (LIB[id]) id += '_' + Math.random().toString(36).slice(2, 5);
+      var rec = { id: id, name: name, prefix: String(def.prefix || def['префикс'] || 'X'), cat: 'Соединитель', pins: ids.map(function (pid) { return { id: pid, name: '' }; }), rows: rows, cols: cols, custom: true };
+      try {
+        var cdef = defineCustomType(rec);
+        if (cdef) {
+          if (def.series != null && String(def.series).trim()) cdef.series = String(def.series).trim();
+          var gmin2 = parseFloat(String(def.gaugeMin != null ? def.gaugeMin : (def['мин'] != null ? def['мин'] : def['минимальное сечение'] != null ? def['минимальное сечение'] : '')).replace(',', '.'));
+          var gmax2 = parseFloat(String(def.gaugeMax != null ? def.gaugeMax : (def['макс'] != null ? def['макс'] : def['максимальное сечение'] != null ? def['максимальное сечение'] : '')).replace(',', '.'));
+          if (isFinite(gmin2)) cdef.gaugeMin = gmin2;
+          if (isFinite(gmax2)) cdef.gaugeMax = gmax2;
+        }
+        created++;
+      } catch (e) { }
+    });
+    if (created) { try { saveCustomTypes(); } catch (e) { } }
+    return created;
+  }
+  function catalogTemplateText() {
+    return '[\n  { "name": "Разъём мой 4P", "series": "CUSTOM", "prefix": "X", "pins": 4, "rows": 1, "gaugeMin": 0.5, "gaugeMax": 2.5 },\n  { "name": "Разъём мой 6P", "prefix": "X", "pins": ["1", "2", "3", "4", "5", "6"], "gaugeMin": 0.5, "gaugeMax": 1.5 }\n]\n';
+  }
+  function catalogDownloadTemplate() { saveFile('sportwire-connectors-template.json', catalogTemplateText(), 2); }
+  function catalogImportText(text, fileName) {
+    try {
+      var t = String(text || '').replace(/^\uFEFF/, '').trim();
+      if (!t) throw new Error('пустой файл');
+      var defs = [];
+      if (t[0] === '[' || t[0] === '{') {
+        var arr = JSON.parse(t);
+        if (!Array.isArray(arr)) arr = arr.connectors || arr.types || [arr];
+        defs = arr;
+      } else {
+        var rows = csvParseText(t);
+        if (!rows.length) throw new Error('нет строк');
+        var hdr = rows[0].map(function (x) { return String(x || '').trim().toLowerCase(); });
+        function col(names) { for (var i = 0; i < hdr.length; i++) for (var j = 0; j < names.length; j++) if (hdr[i] === names[j] || hdr[i].indexOf(names[j]) >= 0) return i; return -1; }
+        var ci = { name: col(['name', 'название', 'имя']), series: col(['series', 'серия']), prefix: col(['prefix', 'префикс']), pins: col(['pins', 'контакты', 'пины', 'кол-во']), gmin: col(['gaugemin', 'мин']), gmax: col(['gaugemax', 'макс']), rows: col(['rows', 'ряды']), cols: col(['cols', 'колонки']) };
+        if (ci.name < 0 || ci.pins < 0) throw new Error('нужны колонки name и pins');
+        for (var r = 1; r < rows.length; r++) {
+          var row = rows[r]; if (!row || !row.length) continue;
+          var d = { name: row[ci.name], pins: row[ci.pins], prefix: ci.prefix >= 0 ? row[ci.prefix] : 'X' };
+          if (ci.gmin >= 0) d.gaugeMin = parseFloat(String(row[ci.gmin] || '').replace(',', '.'));
+          if (ci.gmax >= 0) d.gaugeMax = parseFloat(String(row[ci.gmax] || '').replace(',', '.'));
+          if (ci.rows >= 0) d.rows = parseInt(row[ci.rows], 10) || 1;
+          if (ci.cols >= 0) d.cols = parseInt(row[ci.cols], 10) || 0;
+          defs.push(d);
+        }
+      }
+      var created = catalogImportDefs(defs);
+      renderCatalogBody(); renderPalette();
+      toast(created ? ('Добавлено своих разъёмов: ' + created + (fileName ? ' (' + fileName + ')' : '')) : 'Не найдено подходящих описаний разъёмов', created ? 'ok' : 'err');
+      return created;
+    } catch (e) { toast('Импорт каталога: ' + (e && e.message ? e.message : e), 'err'); return 0; }
+  }
+  (function bindCatalogUi() {
+    var dlg = document.getElementById('catalogModal'); if (!dlg) return;
+    var body = document.getElementById('catBody');
+    if (body) body.addEventListener('click', function (e) {
+      var b = e.target.closest('[data-cat-add]'); if (!b) return;
+      catalogAddComponent(b.getAttribute('data-cat-add'));
+    });
+    var inp = document.getElementById('catSearch');
+    if (inp) inp.addEventListener('input', function () { _catSearch = inp.value || ''; renderCatalogBody(); });
+    var close = document.getElementById('catClose'); if (close) close.addEventListener('click', closeCatalogModal);
+    var done = document.getElementById('catDone'); if (done) done.addEventListener('click', closeCatalogModal);
+    var imp = document.getElementById('catImport'); if (imp) imp.addEventListener('click', function () { var f = document.getElementById('catInput'); if (f) { f.value = ''; f.click(); } });
+    var tpl = document.getElementById('catTemplate'); if (tpl) tpl.addEventListener('click', catalogDownloadTemplate);
+    var fi = document.getElementById('catInput');
+    if (fi) fi.addEventListener('change', function () {
+      var file = fi.files && fi.files[0]; if (!file) return;
+      var rd = new FileReader();
+      rd.onload = function () { catalogImportText(String(rd.result || ''), file.name); };
+      rd.onerror = function () { toast('Не удалось прочитать файл', 'err'); };
+      rd.readAsText(file, 'utf-8');
+    });
+    dlg.addEventListener('click', function (e) { if (e.target === dlg) closeCatalogModal(); });
+  })();
+
+  /* ---------- MCP: инструменты поверх window.SW ---------- */
+  function mcpErr(msg) { return { __error: true, error: msg }; }
+  function mcpResolveEnd(s) {
+    var t = String(s == null ? '' : s).trim();
+    var m = /^(.*?)[:\-]([^:\-]+)$/.exec(t);
+    if (!m) return null;
+    var ref = m[1].trim().toUpperCase(), pin = m[2].trim();
+    var c = null;
+    project.components.forEach(function (x) { if (!c && String(x.ref || '').toUpperCase() === ref) c = x; });
+    if (!c) return null;
+    var p = findPin(c, pin);
+    if (!p) return null;
+    return { c: c.id, p: p.id };
+  }
+  function mcpCompRef(id) { var c = compById(id); return c ? (c.ref || c.name || id) : id; }
+  function mcpSummary() {
+    var hs = harnessStats(), totalLen = 0;
+    hs.list.forEach(function (st) { totalLen += st.length; });
+    var bd = harnessBraidData();
+    var chk = runChecks();
+    var bom = null; try { bom = buildBom(); } catch (e) { }
+    return {
+      title: project.title || '', car: project.car || '', author: project.author || '', date: project.date || '', version: APP_VERSION,
+      components: project.components.length, wires: project.wires.length, harnessBundles: hs.list.length, harnessLengthM: Math.round(totalLen * 100) / 100,
+      wireMeters: Math.round((bd.totalFinalM || 0) * 100) / 100,
+      bomTotal: bom ? Math.round(bom.total * 100) / 100 : null,
+      checks: chk.length
+    };
+  }
+  function mcpCallTool(name, args) {
+    args = args || {};
+    var i;
+    if (name === 'project_summary') return mcpSummary();
+    if (name === 'list_components') {
+      return project.components.map(function (c) {
+        var def = LIB[c.type] || {};
+        return { id: c.id, ref: c.ref || '', name: c.name || def.name || '', type: c.type, pins: (def.pins || []).length, x: Math.round(c.x), y: Math.round(c.y) };
+      });
+    }
+    if (name === 'list_wires') {
+      var cl = buildCutList();
+      return cl.rows.map(function (r) { return { id: r.wireId, label: r.label, from: r.from, to: r.to, gauge: r.gauge, color: r.colorName, lengthM: Math.round(r.len * 1000) / 1000 }; });
+    }
+    if (name === 'list_bundles') {
+      var hsB = harnessStats(), bdB = harnessBraidData();
+      return hsB.list.map(function (st, idx) {
+        var d = bundlePackOuterD(st, bdB);
+        var m = st.mat ? hMatById(st.mat) : null;
+        var fit = st.mat ? hMatFit(st.mat, d) : null;
+        return { id: st.id, index: idx + 1, lengthM: Math.round(st.length * 1000) / 1000, wires: st.count, outerD: Math.round(d * 10) / 10, material: m ? m.name : null, materialFit: fit ? fit.text : null };
+      });
+    }
+    if (name === 'run_checks') {
+      return runChecks().map(function (it) { return { level: it.lvl, message: String(it.msg || '').replace(/<[^>]+>/g, '') }; });
+    }
+    if (name === 'get_bom') {
+      var b = buildBom();
+      return {
+        components: b.comps.map(function (c) { return { name: c.name, count: c.count, unit: c.unit, cost: Math.round(c.cost * 100) / 100, contacts: c.contacts || 0 }; }),
+        wires: b.wires.map(function (w) { return { gauge: w.gauge, color: w.colorName, meters: Math.round(w.meters * 1000) / 1000, cost: Math.round(w.cost * 100) / 100 }; }),
+        materials: b.mats.map(function (m) { return { name: m.name, meters: Math.round(m.meters * 1000) / 1000, cost: Math.round(m.cost * 100) / 100 }; }),
+        subtotal: Math.round(b.subtotal * 100) / 100, markupPct: b.markupPct, markup: Math.round(b.markup * 100) / 100, total: Math.round(b.total * 100) / 100
+      };
+    }
+    if (name === 'get_cut_list') {
+      var clC = buildCutList();
+      return { rows: clC.rows.map(function (r) { return { wireId: r.wireId, label: r.label, from: r.from, to: r.to, gauge: r.gauge, color: r.colorName, lengthM: Math.round(r.len * 1000) / 1000, stripA: r.stripA, stripB: r.stripB }; }), totalM: Math.round(clC.totalM * 1000) / 1000 };
+    }
+    if (name === 'add_wire') {
+      var a = mcpResolveEnd(args.from), b = mcpResolveEnd(args.to);
+      if (!a) return mcpErr('Не найден контакт «' + args.from + '». Формат: X1:3 (обозначение разъёма : контакт).');
+      if (!b) return mcpErr('Не найден контакт «' + args.to + '». Формат: X1:3.');
+      var gauge = parseFloat(args.gauge); if (!isFinite(gauge) || gauge <= 0) gauge = 1.5;
+      var colName = String(args.color || 'красный');
+      var wc = wireColorByName(colName) || { c1: '#c62828', c2: null };
+      pushHistory();
+      var w = { id: uid('w'), a: a, b: b, color: wc.c1, color2: wc.c2 || null, colorName: colName, gauge: gauge, label: String(args.label || ('W' + (project.wires.length + 1))), offset: 0 };
+      assignAutoWireOffset(w);
+      project.wires.push(w);
+      projectDirty = true; scheduleAutosave(); renderAll(); renderStatus();
+      return { ok: true, id: w.id, label: w.label, from: args.from, to: args.to, gauge: gauge, color: colName, lengthM: Math.round(wireLengthM(w) * 1000) / 1000 };
+    }
+    if (name === 'update_wire') {
+      var uw = wireById(args.id) || project.wires.filter(function (x) { return x.label === args.id; })[0];
+      if (!uw) return mcpErr('Провод не найден: ' + args.id);
+      pushHistory();
+      if (args.gauge != null && isFinite(parseFloat(args.gauge))) uw.gauge = parseFloat(args.gauge);
+      if (args.color != null) { var cw = wireColorByName(String(args.color)) || { c1: uw.color, c2: null }; uw.color = cw.c1; uw.color2 = cw.c2 || null; uw.colorName = String(args.color); }
+      if (args.label != null) uw.label = String(args.label);
+      projectDirty = true; scheduleAutosave(); renderAll(); renderStatus();
+      return { ok: true, id: uw.id, label: uw.label, gauge: uw.gauge, color: uw.colorName };
+    }
+    if (name === 'delete_wire') {
+      var dw = wireById(args.id) || project.wires.filter(function (x) { return x.label === args.id; })[0];
+      if (!dw) return mcpErr('Провод не найден: ' + args.id);
+      pushHistory();
+      project.wires = project.wires.filter(function (x) { return x.id !== dw.id; });
+      projectDirty = true; scheduleAutosave(); renderAll(); renderStatus();
+      return { ok: true, deleted: dw.label || dw.id };
+    }
+    if (name === 'import_wire_list') {
+      var rows = csvParseText(String(args.csv || ''));
+      if (!rows.length) return mcpErr('CSV пуст или не распознан');
+      var plan = buildImportPlan(rows);
+      if (typeof plan === 'string') return mcpErr(plan);
+      if (!plan.good && !plan.rows.some(function (r) { return r.ok; })) return { ok: false, good: 0, skipped: plan.rows.length, reasons: plan.reasons || [] };
+      applyImportPlan(plan);
+      return { ok: true, good: plan.good, skipped: plan.skipped || (plan.rows.length - plan.good), reasons: plan.reasons || [] };
+    }
+    if (name === 'create_revision') {
+      var rec = createRevision(args.name, args.note);
+      if (!rec) return mcpErr('Не удалось сохранить ревизию (хранилище заполнено)');
+      return { ok: true, id: rec.id, name: rec.name, at: rec.at, stats: rec.stats };
+    }
+    if (name === 'list_revisions') {
+      return projectRevisions().map(function (r) { return { id: r.id, name: r.name, at: r.at, note: r.note || '', stats: r.stats }; });
+    }
+    if (name === 'restore_revision') {
+      var okR = restoreRevision(args.id);
+      return okR ? { ok: true, restored: args.id } : mcpErr('Ревизия не найдена или повреждена: ' + args.id);
+    }
+    if (name === 'delete_revision') {
+      var delOk = deleteRevision(args.id);
+      if (currentRightTabIsRevs()) { try { renderRevisions(); } catch (e) { } }
+      return delOk ? { ok: true, deleted: args.id } : mcpErr('Ревизия не найдена: ' + args.id);
+    }
+    if (name === 'checklist_get') {
+      var clGet = buildChecklist();
+      return { done: clGet.done, total: clGet.total, pct: clGet.pct, stages: clGet.stages.map(function (s) { return { id: s.id, title: s.title, done: s.done, total: s.total, items: s.items.map(function (it) { return { id: it.id, text: it.text, done: it.done }; }) }; }) };
+    }
+    if (name === 'checklist_toggle') {
+      var known = {}, allItems = buildChecklist().stages;
+      allItems.forEach(function (s) { s.items.forEach(function (it) { known[it.id] = true; }); });
+      if (!known[args.id]) return mcpErr('Пункт чек-листа не найден: ' + args.id);
+      setChecklistItem(args.id, args.done !== false);
+      var clT = buildChecklist(); if (currentRightTabIsBuild()) renderBuildChecklist();
+      return { ok: true, id: args.id, done: clT.done, total: clT.total, pct: clT.pct };
+    }
+    if (name === 'formboard_info') {
+      var fb = formboardLayout();
+      if (!fb.bundles.length) return { bundles: 0, panels: 0, note: 'Жгуты не созданы' };
+      return { bundles: fb.bundles.length, panels: fb.tiles.length, sheet: fbSheet().name, sizeMm: { w: Math.round(fb.bbox.w), h: Math.round(fb.bbox.h) } };
+    }
+    if (name === 'set_meta') {
+      if (args.title != null) { project.title = String(args.title); var ti = document.getElementById('projTitle'); if (ti) ti.value = project.title; }
+      if (args.car != null) project.car = String(args.car);
+      if (args.author != null) project.author = String(args.author);
+      if (args.date != null) project.date = String(args.date);
+      projectDirty = true; scheduleAutosave(); renderAll(); renderStatus();
+      return { ok: true, title: project.title, car: project.car, author: project.author, date: project.date };
+    }
+    if (name === 'list_catalog') {
+      return catalogEntries().map(function (e) { return { id: e.id, name: e.name, series: e.series, pins: e.pins, gaugeMin: e.gaugeMin, gaugeMax: e.gaugeMax, custom: e.custom }; });
+    }
+    if (name === 'add_component') {
+      var tid = String(args.type || args.type_id || '');
+      if (!LIB[tid]) return mcpErr('Тип не найден в каталоге: ' + tid + '. Список — list_catalog.');
+      var d = LIB[tid], w = d.w || 160, h = d.h || 100;
+      var spot = catalogFreeSpot(w, h);
+      var comp = addComponent(tid, spot.x + w / 2, spot.y + h / 2);
+      if (args.ref) comp.ref = String(args.ref);
+      projectDirty = true; scheduleAutosave(); renderAll(); renderStatus();
+      return { ok: true, id: comp.id, ref: comp.ref || comp.name, type: tid };
+    }
+    return mcpErr('Неизвестный инструмент: ' + name);
+  }
+  function currentRightTabIsBuild() { return state.rightTab === 'build'; }
+  function currentRightTabIsRevs() { return state.rightTab === 'revs'; }
+  var MCP_TOOLS = [
+    { name: 'project_summary', description: 'Краткая сводка проекта: название, состав, метраж жгутов и провода, итог BOM, число замечаний.', inputSchema: { type: 'object', properties: {} } },
+    { name: 'list_components', description: 'Список компонентов проекта (id, обозначение, имя, тип, число контактов).', inputSchema: { type: 'object', properties: {} } },
+    { name: 'list_wires', description: 'Список проводов: метка, откуда/куда, сечение, цвет, длина с учётом запаса и добавок.', inputSchema: { type: 'object', properties: {} } },
+    { name: 'list_bundles', description: 'Логические жгуты: длина, число жил, наружный диаметр пучка, материал и вердикт по его посадке.', inputSchema: { type: 'object', properties: {} } },
+    { name: 'run_checks', description: 'Выполнить проверки (DRC) и вернуть список замечаний.', inputSchema: { type: 'object', properties: {} } },
+    { name: 'get_bom', description: 'Спецификация (BOM): комплектующие, провод, материалы, итог с наценкой.', inputSchema: { type: 'object', properties: {} } },
+    { name: 'get_cut_list', description: 'Лист нарезки: провода, длины, зачистка.', inputSchema: { type: 'object', properties: {} } },
+    { name: 'add_wire', description: 'Добавить провод между контактами. Контакты в формате «X1:3».', inputSchema: { type: 'object', properties: { from: { type: 'string' }, to: { type: 'string' }, gauge: { type: 'number' }, color: { type: 'string' }, label: { type: 'string' } }, required: ['from', 'to'] } },
+    { name: 'update_wire', description: 'Изменить провод по id или метке: сечение, цвет, метку.', inputSchema: { type: 'object', properties: { id: { type: 'string' }, gauge: { type: 'number' }, color: { type: 'string' }, label: { type: 'string' } }, required: ['id'] } },
+    { name: 'delete_wire', description: 'Удалить провод по id или метке.', inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] } },
+    { name: 'import_wire_list', description: 'Импортировать список проводов из CSV (колонки: От, До, Сечение, Цвет, Метка; «От»/«До» в формате X1:3).', inputSchema: { type: 'object', properties: { csv: { type: 'string' } }, required: ['csv'] } },
+    { name: 'create_revision', description: 'Создать ревизию-снапшот текущего проекта.', inputSchema: { type: 'object', properties: { name: { type: 'string' }, note: { type: 'string' } } } },
+    { name: 'list_revisions', description: 'Список ревизий текущего проекта.', inputSchema: { type: 'object', properties: {} } },
+    { name: 'restore_revision', description: 'Откатить проект к ревизии (перед откатом создаётся автоснимок).', inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] } },
+    { name: 'delete_revision', description: 'Удалить ревизию-снапшот по id (её данные в проекте не меняются).', inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] } },
+    { name: 'checklist_get', description: 'Чек-лист сборки: этапы, пункты, отметки «сделано», прогресс.', inputSchema: { type: 'object', properties: {} } },
+    { name: 'checklist_toggle', description: 'Отметить пункт чек-листа выполненным или снять отметку.', inputSchema: { type: 'object', properties: { id: { type: 'string' }, done: { type: 'boolean' } }, required: ['id'] } },
+    { name: 'formboard_info', description: 'Сводка формы жгута: число жгутов, панелей, формат листа, габарит.', inputSchema: { type: 'object', properties: {} } },
+    { name: 'set_meta', description: 'Изменить метаданные проекта: название, автомобиль, автор, дату.', inputSchema: { type: 'object', properties: { title: { type: 'string' }, car: { type: 'string' }, author: { type: 'string' }, date: { type: 'string' } } } },
+    { name: 'list_catalog', description: 'Каталог разъёмов: id, имя, серия, контакты, диапазон сечения.', inputSchema: { type: 'object', properties: {} } },
+    { name: 'add_component', description: 'Добавить разъём из каталога на схему (type — id из list_catalog, ref — обозначение).', inputSchema: { type: 'object', properties: { type: { type: 'string' }, ref: { type: 'string' } }, required: ['type'] } }
+  ];
+  function mcpHandle(req) {
+    if (Array.isArray(req)) return req.map(mcpHandle).filter(function (x) { return x !== null; });
+    req = req || {};
+    var id = (req.id === undefined) ? null : req.id;
+    var method = String(req.method || '');
+    try {
+      if (method === 'initialize') {
+        return { jsonrpc: '2.0', id: id, result: { protocolVersion: (req.params && req.params.protocolVersion) || '2024-11-05', capabilities: { tools: { listChanged: false } }, serverInfo: { name: 'sportwire-studio', version: String(APP_VERSION) } } };
+      }
+      if (method.indexOf('notifications/') === 0 || method === 'initialized') return null;
+      if (method === 'ping') return { jsonrpc: '2.0', id: id, result: {} };
+      if (method === 'tools/list') return { jsonrpc: '2.0', id: id, result: { tools: MCP_TOOLS.map(function (t) { return { name: t.name, description: t.description, inputSchema: t.inputSchema }; }) } };
+      if (method === 'tools/call') {
+        var p = req.params || {};
+        var out;
+        try { out = mcpCallTool(String(p.name || ''), p.arguments || {}); }
+        catch (e) { return { jsonrpc: '2.0', id: id, result: { content: [{ type: 'text', text: 'Ошибка: ' + (e && e.message ? e.message : e) }], isError: true } }; }
+        var isErr = !!(out && out.__error);
+        if (isErr) { var em = out.error; return { jsonrpc: '2.0', id: id, result: { content: [{ type: 'text', text: String(em) }], isError: true } }; }
+        return { jsonrpc: '2.0', id: id, result: { content: [{ type: 'text', text: (typeof out === 'string') ? out : JSON.stringify(out, null, 2) }], isError: false } };
+      }
+      if (method === 'resources/list') return { jsonrpc: '2.0', id: id, result: { resources: [] } };
+      if (method === 'prompts/list') return { jsonrpc: '2.0', id: id, result: { prompts: [] } };
+      return { jsonrpc: '2.0', id: id, error: { code: -32601, message: 'Method not found: ' + method } };
+    } catch (e) {
+      return { jsonrpc: '2.0', id: id, error: { code: -32603, message: String(e && e.message ? e.message : e) } };
+    }
+  }
+  /* вход из хоста (MCP-мост): строка JSON-RPC -> строка ответа */
+  window.__SW_MCP = function (reqText) {
+    try {
+      var req = (typeof reqText === 'string') ? JSON.parse(reqText) : reqText;
+      var res = mcpHandle(req);
+      return JSON.stringify(res === undefined ? null : res);
+    } catch (e) {
+      return JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32603, message: String(e && e.message ? e.message : e) } });
+    }
+  };
 
   /* ===================== tabs ===================== */
   document.querySelectorAll('.side-tab').forEach(function (tb) {
@@ -12950,14 +15168,15 @@ function renderInspector() {
     var bb = contentBBox();
     if (!bb) { bb = { x: 0, y: 0, w: 600, h: 400 }; }
     var pad = 44;
-    var x0 = Math.floor(bb.x - pad), y0 = Math.floor(bb.y - pad);
-    var W = Math.max(300, Math.ceil(bb.w + pad * 2)), H = Math.max(200, Math.ceil(bb.h + pad * 2));
+    var headPad = 30;
+    var x0 = Math.floor(bb.x - pad), y0 = Math.floor(bb.y - pad - headPad);
+    var W = Math.max(300, Math.ceil(bb.w + pad * 2)), H = Math.max(200, Math.ceil(bb.h + pad * 2 + headPad));
     var wires = project.wires.map(function (w) { return wireSVG(w, true); }).join('');
     var comps = project.components.map(function (c) { return compSVG(c, true); }).join('');
     var printRoot = canonicalProject();
     var printTitle = (printRoot.title || '') + (editingPrincipalPage() ? ' — ' + (project.name || project.title || '') : '');
-    var titleEl = '<text x="' + (bb.x + pad) + '" y="' + (bb.y - 18) + '" style="font-family:Segoe UI,Inter,system-ui,sans-serif;font-size:13px;font-weight:700;fill:#1a1f26">' + esc(printTitle) + (printRoot.car ? ' — ' + esc(printRoot.car) : '') + '</text>';
-    var metaEl = '<text x="' + (bb.x + bb.w + pad - 8) + '" y="' + (bb.y - 18) + '" text-anchor="end" style="font-family:Segoe UI,Inter,system-ui,sans-serif;font-size:10px;fill:#4a5560">' + new Date().toLocaleDateString() + (printRoot.author ? ' · ' + esc(printRoot.author) : '') + '</text>';
+    var titleEl = '<text x="' + (bb.x + pad) + '" y="' + (y0 + 22) + '" style="font-family:Segoe UI,Inter,system-ui,sans-serif;font-size:13px;font-weight:700;fill:#1a1f26">' + esc(printTitle) + (printRoot.car ? ' — ' + esc(printRoot.car) : '') + '</text>';
+    var metaEl = '<text x="' + (bb.x + bb.w + pad - 8) + '" y="' + (y0 + 22) + '" text-anchor="end" style="font-family:Segoe UI,Inter,system-ui,sans-serif;font-size:10px;fill:#4a5560">' + new Date().toLocaleDateString() + (printRoot.author ? ' · ' + esc(printRoot.author) : '') + '</text>';
 
     var sum = wireSummary();
     var lines = sum.groups.map(function (g) {
@@ -13014,8 +15233,10 @@ function renderInspector() {
     var bb = harnessBBox();
     if (!bb) bb = { x: 0, y: 0, w: 900, h: 600 };
     var pad = 44;
-    var x0 = Math.floor(bb.x - pad), y0 = Math.floor(bb.y - pad);
-    var W = Math.max(320, Math.ceil(bb.w + pad * 2)), H = Math.max(220, Math.ceil(bb.h + pad * 2));
+    /* сверху оставляем полосу под заголовок и дату, чтобы они не наезжали на верхний узел */
+    var headPad = 30;
+    var x0 = Math.floor(bb.x - pad), y0 = Math.floor(bb.y - pad - headPad);
+    var W = Math.max(320, Math.ceil(bb.w + pad * 2)), H = Math.max(220, Math.ceil(bb.h + pad * 2 + headPad));
     var h = ensureHarness();
     var bg = '';
     if (h.bg && h.showBg !== false) {
@@ -13025,8 +15246,8 @@ function renderInspector() {
     var bdPrint = harnessBraidData();
     var segs = stats.rawList.map(function (st) { return hSegSVG(st, true, bdPrint); }).join('');
     var nodes = hNodes().map(function (n) { return hNodeSVG(n, true); }).join('');
-    var titleEl = '<text x="' + (bb.x + pad) + '" y="' + (bb.y - 18) + '" style="font-family:Segoe UI,Inter,system-ui,sans-serif;font-size:13px;font-weight:700;fill:#1a1f26">' + esc(project.title || '') + ' — жгуты' + (project.car ? ' · ' + esc(project.car) : '') + '</text>';
-    var metaEl = '<text x="' + (bb.x + bb.w + pad - 8) + '" y="' + (bb.y - 18) + '" text-anchor="end" style="font-family:Segoe UI,Inter,system-ui,sans-serif;font-size:10px;fill:#4a5560">' + new Date().toLocaleDateString() + (project.author ? ' · ' + esc(project.author) : '') + '</text>';
+    var titleEl = '<text x="' + (bb.x + pad) + '" y="' + (y0 + 22) + '" style="font-family:Segoe UI,Inter,system-ui,sans-serif;font-size:13px;font-weight:700;fill:#1a1f26">' + esc(project.title || '') + ' — жгуты' + (project.car ? ' · ' + esc(project.car) : '') + '</text>';
+    var metaEl = '<text x="' + (bb.x + bb.w + pad - 8) + '" y="' + (y0 + 22) + '" text-anchor="end" style="font-family:Segoe UI,Inter,system-ui,sans-serif;font-size:10px;fill:#4a5560">' + new Date().toLocaleDateString() + (project.author ? ' · ' + esc(project.author) : '') + '</text>';
 
     var rows = stats.list.map(function (st, i) {
       var endsP = hBundleEnds(st);
@@ -13224,8 +15445,8 @@ function renderInspector() {
   $('#btnFit').addEventListener('click', fitView);
   $('#zoomVal').addEventListener('click', function () { state.zoom = 1; state.pan = { x: 80, y: 80 }; refreshTransform(); renderStatus(); });
   $('#btnPng').addEventListener('click', exportPng);
-  $('#btnPdf').addEventListener('click', exportPdf);
-  $('#btnPrint').addEventListener('click', printDoc);
+  $('#btnPdf').addEventListener('click', openExportModal);
+  $('#btnPrint').addEventListener('click', openExportModal);
   $('#btnPaths').addEventListener('click', function () {
     state.showWirePaths = !state.showWirePaths;
     appSettings.showWirePaths = !!state.showWirePaths;
@@ -13789,7 +16010,7 @@ var cmh = e.target.closest ? e.target.closest('[data-cm-h]') : null;
     if (mod && letter === 's') { saveProject(); e.preventDefault(); return; }
     if (mod && letter === 'o') { openProjectsModal(false); e.preventDefault(); return; }
     if (mod && letter === 'n') { $('#btnNew').click(); e.preventDefault(); return; }
-    if (mod && letter === 'p') { printDoc(); e.preventDefault(); return; }
+    if (mod && letter === 'p') { openExportModal(); e.preventDefault(); return; }
     if (mod && letter === 'd') { duplicateSelection(); e.preventDefault(); return; }
     if (mod && letter === 'a') { state.sel = {}; project.components.forEach(function (c) { state.sel[c.id] = true; }); renderCanvas(); renderInspector(); e.preventDefault(); return; }
     if (e.key === 'Delete' || e.key === 'Backspace') { deleteSelection(); e.preventDefault(); return; }
@@ -15584,7 +17805,44 @@ var cmh = e.target.closest ? e.target.closest('[data-cm-h]') : null;
     harnessSvg: buildHarnessSVG,
     harness: harnessStats,
     account: function () { return currentAccount; },
-    settings: function () { return appSettings; }
+    settings: function () { return appSettings; },
+    /* производственный пакет (для тестов и внешних инструментов) */
+    bom: buildBom,
+    cutList: buildCutList,
+    pricing: pricing,
+    exportPages: function (o) { return buildProductionPages(o || exportOpts()); },
+    exportOpts: exportOpts,
+    importPlan: buildImportPlan,
+    applyImport: applyImportPlan,
+    csvParse: csvParseText,
+    xlsxRows: xlsxRows,
+    wireUnitPrice: wireUnitPrice,
+    exportCsv: exportCsv,
+    exportCutCsv: exportCutCsv,
+    buildSpecPdfPages: buildSpecPdfPages,
+    buildCutlistPdfPages: buildCutlistPdfPages,
+    /* этап 2: форма жгута */
+    formboard: formboardLayout,
+    formboardCfg: formboardCfg,
+    fbPages: buildFormboardPages,
+    fbBBox: fbBBox,
+    hMatFit: hMatFit,
+    hMatFitBest: hMatFitBest,
+    bundlePackOuterD: bundlePackOuterD,
+    wireEndsExtraM: wireEndsExtraM,
+    /* этап 3: ревизии, чек-лист, HTML-отчёт, каталог, MCP */
+    createRevision: createRevision,
+    projectRevisions: projectRevisions,
+    restoreRevision: restoreRevision,
+    deleteRevision: deleteRevision,
+    revisionsKey: revsProjectKey,
+    checklist: buildChecklist,
+    setChecklistItem: setChecklistItem,
+    shareHtml: buildShareHtml,
+    catalog: catalogEntries,
+    catalogAdd: catalogAddComponent,
+    catalogImport: catalogImportText,
+    mcp: { handle: mcpHandle, tools: MCP_TOOLS, call: mcpCallTool }
   };
   function renderAll() {
     if (state.viewMode === 'principal') {

@@ -615,6 +615,7 @@ addSuperSeal34Connector(2, '2389578-2');
 const DEUTSCH_SERIES = {
   DT: {
     title: 'DEUTSCH DT', positions: [2, 3, 4, 6, 8, 12],
+    gaugeRange: [0.5, 2.5],
     shortSpec: 'контакт size 16 · 13 А · 14–20 AWG (2,5–0,50 мм²)',
     contacts: 'Контакт size 16, длительно допустимый ток 13 А, провод 14–20 AWG (2,5–0,50 мм²)',
     seal: 'Герметичное исполнение с силиконовыми уплотнителями, защита до IP68 в сочленённом состоянии',
@@ -624,6 +625,7 @@ const DEUTSCH_SERIES = {
   },
   DTM: {
     title: 'DEUTSCH DTM', positions: [2, 3, 4, 6, 8, 12],
+    gaugeRange: [0.5, 1.0],
     shortSpec: 'контакт size 20 · 7,5 А · 16–22 AWG (1,0–0,50 мм²)',
     contacts: 'Контакт size 20, длительно допустимый ток 7,5 А, провод 16–22 AWG (1,0–0,50 мм²)',
     seal: 'Герметичное исполнение с силиконовыми уплотнителями',
@@ -633,6 +635,7 @@ const DEUTSCH_SERIES = {
   },
   DTP: {
     title: 'DEUTSCH DTP', positions: [2, 4],
+    gaugeRange: [2.0, 6.0],
     shortSpec: 'контакт size 12 · 25 А · 10–14 AWG (6,00–2,00 мм²)',
     contacts: 'Контакт size 12, длительно допустимый ток 25 А, провод 10–14 AWG (6,00–2,00 мм²)',
     seal: 'Герметичное исполнение с силиконовыми уплотнителями',
@@ -800,6 +803,7 @@ function addDeutschConnector(seriesKey, n) {
     w: 150, h: pinH, tableW: 150, previewW: 472, previewH: 238,
     panel: true, face: true, table: true, inPalette: true, showPinDefault: true,
     series: seriesKey, positions: n, rowsCount: geo.rows,
+    gaugeMin: S.gaugeRange ? S.gaugeRange[0] : null, gaugeMax: S.gaugeRange ? S.gaugeRange[1] : null,
     pins: geo.pins, housing: geo.housing,
     search: ('te connectivity deutsch ' + seriesKey + ' ' + part.r + ' ' + part.p + ' ' + n + 'p ' + n + ' pin контактов разъём соединитель герметичный').toLowerCase(),
     icon: function () { return deutschIcon(seriesKey, n); },

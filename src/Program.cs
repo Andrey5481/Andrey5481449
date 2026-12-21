@@ -65,6 +65,9 @@ namespace SportWire
         private string dataDir;
         private string appDir;
         private string userDir;
+        private System.Windows.Forms.Timer mcpTimer;
+        private string mcpDir;
+        private bool mcpBusy;
 
         public AppForm()
         {
@@ -182,6 +185,7 @@ namespace SportWire
 
         private void AppForm_Closing(object sender, FormClosingEventArgs e)
         {
+            try { if (mcpTimer != null) { mcpTimer.Stop(); mcpTimer.Dispose(); mcpTimer = null; } } catch { }
             try
             {
                 Rectangle b = RestoreBoundsRect();
@@ -216,6 +220,7 @@ namespace SportWire
                 core.NewWindowRequested += OnNewWindow;
                 core.SetVirtualHostNameToFolderMapping("sportwire.local", appDir, CoreWebView2HostResourceAccessKind.Allow);
                 webView.Source = new Uri("https://sportwire.local/index.html");
+                StartMcpBridge();
             }
             catch (Exception ex)
             {
@@ -241,6 +246,77 @@ namespace SportWire
         {
             e.Handled = true;
             try { System.Diagnostics.Process.Start(e.Uri); } catch { }
+        }
+
+        /* ---------- MCP-мост: внешний MCP-сервер (tools\sportwire-mcp.js) кладёт запросы
+           в %LOCALAPPDATA%\SportWire\mcp\inbox, хост выполняет их в странице через window.__SW_MCP
+           и пишет ответ в outbox. Так ИИ-клиент управляет открытым проектом, пока приложение запущено. ---------- */
+        private void StartMcpBridge()
+        {
+            try
+            {
+                mcpDir = Path.Combine(dataDir, "mcp");
+                Directory.CreateDirectory(Path.Combine(mcpDir, "inbox"));
+                Directory.CreateDirectory(Path.Combine(mcpDir, "outbox"));
+                mcpTimer = new System.Windows.Forms.Timer();
+                mcpTimer.Interval = 200;
+                mcpTimer.Tick += delegate { McpTick(); };
+                mcpTimer.Start();
+            }
+            catch { }
+        }
+
+        private async void McpTick()
+        {
+            if (mcpBusy || mcpDir == null) return;
+            mcpBusy = true;
+            try
+            {
+                string inbox = Path.Combine(mcpDir, "inbox");
+                string outbox = Path.Combine(mcpDir, "outbox");
+                Directory.CreateDirectory(inbox); Directory.CreateDirectory(outbox);
+                string[] files = Directory.GetFiles(inbox, "*.req.json");
+                Array.Sort(files, StringComparer.Ordinal);
+                int n = 0;
+                foreach (string f in files)
+                {
+                    if (n >= 4) break;
+                    n++;
+                    string fn = Path.GetFileName(f);
+                    string id = fn.Substring(0, fn.Length - ".req.json".Length);
+                    string raw = "", inner = "";
+                    try { raw = File.ReadAllText(f, Encoding.UTF8); } catch { }
+                    try { File.Delete(f); } catch { }
+                    if (raw == "") continue;
+                    try
+                    {
+                        Dictionary<string, object> w = json.Deserialize<Dictionary<string, object>>(raw);
+                        string reqJson = json.Serialize(w.ContainsKey("request") ? w["request"] : w);
+                        string script = "window.__SW_MCP ? window.__SW_MCP(" + json.Serialize(reqJson) + ") : JSON.stringify({jsonrpc:'2.0',id:null,error:{code:-32603,message:'SportWire ещё загружается'}})";
+                        string r = await webView.CoreWebView2.ExecuteScriptAsync(script);
+                        if (!string.IsNullOrEmpty(r)) { try { inner = json.Deserialize<string>(r); } catch { inner = r; } }
+                    }
+                    catch (Exception ex) { inner = json.Serialize(new Dictionary<string, object> { { "jsonrpc", "2.0" }, { "id", null }, { "error", new Dictionary<string, object> { { "code", -32603 }, { "message", ex.Message } } } }); }
+                    try
+                    {
+                        string outp = Path.Combine(outbox, id + ".res.json");
+                        string tmp = outp + ".tmp";
+                        File.WriteAllText(tmp, inner ?? "", new UTF8Encoding(false));
+                        if (File.Exists(outp)) File.Delete(outp);
+                        File.Move(tmp, outp);
+                    }
+                    catch { }
+                }
+                try
+                {
+                    File.WriteAllText(Path.Combine(mcpDir, "status.json"), json.Serialize(new Dictionary<string, object> {
+                        { "alive", true }, { "pid", System.Diagnostics.Process.GetCurrentProcess().Id }, { "updated", DateTime.UtcNow.ToString("o") }, { "queued", files.Length }
+                    }), new UTF8Encoding(false));
+                }
+                catch { }
+            }
+            catch { }
+            finally { mcpBusy = false; }
         }
 
         private void OnWebMessage(object sender, CoreWebView2WebMessageReceivedEventArgs e)
@@ -393,14 +469,20 @@ namespace SportWire
                     if (dlg.ShowDialog(this) != DialogResult.OK) { Reply(id, false, "Отменено"); return; }
 
                     CoreWebView2PrintSettings ps = webView.CoreWebView2.Environment.CreatePrintSettings();
-                    ps.Orientation = CoreWebView2PrintOrientation.Landscape;
                     ps.ShouldPrintBackgrounds = true;
-                    ps.PageWidth = 11.69;
-                    ps.PageHeight = 8.27;
-                    ps.MarginTop = 0.25;
-                    ps.MarginBottom = 0.25;
-                    ps.MarginLeft = 0.25;
-                    ps.MarginRight = 0.25;
+                    /* формат листа: по умолчанию A4 альбомная; для формы жгута 1:1 клиент передаёт свои мм (A4/A3/A2 без полей) */
+                    double pageW = 11.69, pageH = 8.27;
+                    double mmW, mmH;
+                    if (payload.ContainsKey("pageWmm") && double.TryParse(Convert.ToString(payload["pageWmm"]), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out mmW) && mmW >= 100) pageW = mmW / 25.4;
+                    if (payload.ContainsKey("pageHmm") && double.TryParse(Convert.ToString(payload["pageHmm"]), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out mmH) && mmH >= 100) pageH = mmH / 25.4;
+                    ps.Orientation = pageW >= pageH ? CoreWebView2PrintOrientation.Landscape : CoreWebView2PrintOrientation.Portrait;
+                    ps.PageWidth = pageW;
+                    ps.PageHeight = pageH;
+                    bool formboard = payload.ContainsKey("pageWmm");
+                    ps.MarginTop = formboard ? 0 : 0.25;
+                    ps.MarginBottom = formboard ? 0 : 0.25;
+                    ps.MarginLeft = formboard ? 0 : 0.25;
+                    ps.MarginRight = formboard ? 0 : 0.25;
                     bool ok = await webView.CoreWebView2.PrintToPdfAsync(dlg.FileName, ps);
                     if (ok) Reply(id, true, dlg.FileName);
                     else Reply(id, false, "Не удалось создать PDF");

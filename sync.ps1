@@ -34,7 +34,7 @@ if ($RepoRoot) {
     Copy-WebSet $target
   }
   # исходники хоста и сборки (если репозиторий рядом с проектом)
-  foreach ($f in @('src\Program.cs', 'src\app.manifest', 'src\app.ico', 'build.ps1', 'sync.ps1', 'backup.ps1', 'tests\harness-materials.test.js')) {
+  foreach ($f in @('src\Program.cs', 'src\app.manifest', 'src\app.ico', 'build.ps1', 'sync.ps1', 'backup.ps1', 'tests\harness-materials.test.js', 'tests\production.e2e.html', 'tests\production.e2e.js', 'tests\build-e2e.py', 'tests\run-production-e2e.ps1', 'tools\sportwire-mcp.js', 'MCP.md')) {
     $src = Join-Path $root $f
     if (Test-Path -LiteralPath $src) {
       $dst = Join-Path $RepoRoot $f

@@ -1,0 +1,543 @@
+(async function () {
+  var out = [], pass = 0, fail = 0;
+  function check(name, cond, extra) {
+    if (cond) { pass++; out.push('PASS ' + name); }
+    else { fail++; out.push('FAIL ' + name + (extra !== undefined ? ' :: ' + String(extra).slice(0, 400) : '')); }
+  }
+  function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+  try {
+    await sleep(300);
+    var P = SW.project;
+    /* ---------- 1. проект: два разъёма DT2, DTM2, DTP2 ---------- */
+    var dt2 = SW.addComponent('dt2', 200, 200);
+    var dtm2 = SW.addComponent('dtm2', 600, 200);
+    var dtp2 = SW.addComponent('dtp2', 1000, 200);
+    check('добавлены DT2/DTM2/DTP2', P.components.length === 3, P.components.length);
+    function addWire(a, ap, b, bp, gauge, colorName, label) {
+      var wc = wireColorByName(colorName) || { c1: '#c62828', c2: null };
+      var w = { id: 'wtest' + P.wires.length + '_' + Math.random().toString(36).slice(2, 6), a: { c: a.id, p: ap }, b: { c: b.id, p: bp }, color: wc.c1, color2: wc.c2 || null, colorName: colorName, gauge: gauge, label: label || ('W' + (P.wires.length + 1)), offset: 0 };
+      P.wires.push(w);
+      return w;
+    }
+    addWire(dt2, '1', dtm2, '1', 0.75, 'красный', 'W1');
+    addWire(dt2, '2', dtm2, '2', 0.75, 'синий', 'W2');
+    addWire(dt2, '1', dtp2, '1', 4, 'красный', 'W3');       /* 4 мм² в контакт DT (0.5–2.5) — ошибка */
+    addWire(dtm2, '1', dtp2, '2', 0.5, 'черный', 'W4');     /* 0.5 мм² в DTP (2–6) — ошибка */
+    SW.render();
+    await sleep(200);
+
+    /* ---------- 2. цены ---------- */
+    var pr = SW.pricing();
+    pr.wire['0.75'] = 20;
+    pr.wire['4'] = 80;
+    pr.wire['0.5'] = 12;
+    pr.markup = 10;
+    check('wireSummary берёт цену из проекта', Math.abs(SW.wireUnitPrice(0.75) - 20) < 1e-9, SW.wireUnitPrice(0.75));
+    check('wireUnitPrice для 2.5 из встроенного прайса', SW.wireUnitPrice(2.5) === 48.1, SW.wireUnitPrice(2.5));
+
+    /* ---------- 3. жгуты и материалы ---------- */
+    P.harness.nodes.push({ id: 'nx1', x: 400, y: 200, kind: 'butt' });
+    P.harness.segments.push({ id: 'hsA', a: dt2.id, b: 'nx1', lenM: 2.5, mat: 'cobra' });
+    P.harness.segments.push({ id: 'hsC', a: 'nx1', b: dtp2.id, lenM: 1.0 });
+    P.harness.segments.push({ id: 'hsB', a: 'nx1', b: dtm2.id, lenM: 1.5, mat: 'corr-pvc' });
+    SW.render();
+    await sleep(150);
+    check('harnessStats: 3 жгута (излом-сросток делит жгут)', SW.harness().list.length === 3, SW.harness().list.length);
+
+    /* ---------- 4. BOM ---------- */
+    var bom = SW.bom();
+    var dtItem = bom.comps.filter(function (c) { return c.type === 'dt2'; })[0];
+    var dtmItem = bom.comps.filter(function (c) { return c.type === 'dtm2'; })[0];
+    check('BOM: DT2 посчитан', !!dtItem && dtItem.count === 1, JSON.stringify(dtItem));
+    check('BOM: у DT2 занято 2 пина контактов', !!dtItem && dtItem.contacts === 2, dtItem && dtItem.contacts);
+    check('BOM: у DTM2 занято 2 пина', !!dtmItem && dtmItem.contacts === 2, dtmItem && dtmItem.contacts);
+    check('BOM: провод 0.75 — две позиции (красный/синий) по 20 ₽/м', bom.wires.filter(function (g) { return g.gauge === 0.75 && Math.abs(g.price - 20) < 1e-9; }).length === 2, JSON.stringify(bom.wires));
+    check('BOM: материалы жгутов (Кобра 2.5 м, Гофра ПВХ 1.5 м)', bom.mats.some(function (m) { return m.id === 'cobra' && Math.abs(m.meters - 2.5) < 1e-9; }) && bom.mats.some(function (m) { return m.id === 'corr-pvc' && Math.abs(m.meters - 1.5) < 1e-9; }), JSON.stringify(bom.mats));
+    var calcSub = bom.compsTotal + bom.wiresTotal + bom.matsTotal;
+    check('BOM: подытог = сумма разделов', Math.abs(bom.subtotal - calcSub) < 1e-6, bom.subtotal + ' vs ' + calcSub);
+    check('BOM: итог с наценкой 10%', Math.abs(bom.total - calcSub * 1.1) < 1e-6, bom.total);
+    /* цены комплектующих */
+    pr.comp['dt2'] = 350; pr.contact['dt2'] = 25;
+    var bom2 = SW.bom();
+    check('BOM: цена корпуса и контактов учитывается', bom2.compsTotal >= 350 + 2 * 25, bom2.compsTotal);
+    check('BOM: строка DT2 содержит контакты', bom2.comps.some(function (c) { return c.type === 'dt2' && c.contacts === 2 && c.unit === 350 && c.cunit === 25; }), JSON.stringify(bom2.comps.filter(function (c) { return c.type === 'dt2'; })));
+    /* материалы с ценой */
+    pr.mat['cobra'] = 60;
+    var bom3 = SW.bom();
+    var cobra = bom3.mats.filter(function (m) { return m.id === 'cobra'; })[0];
+    check('BOM: стоимость материала = метры × цена', !!cobra && Math.abs(cobra.cost - 150) < 1e-6, cobra && cobra.cost);
+
+    /* ---------- 5. Лист нарезки ---------- */
+    var cl = SW.cutList();
+    check('Нарезка: 4 провода', cl.rows.length === 4, cl.rows.length);
+    check('Нарезка: метки и концы', cl.rows[0].label === 'W1' && cl.rows[0].from === 'X1:1' && cl.rows[0].to === 'X2:1', JSON.stringify(cl.rows[0]));
+    check('Нарезка: длина > 0 и зачистка 10 мм', cl.rows[0].len > 0 && cl.rows[0].stripA === 10 && cl.rows[0].stripB === 10, JSON.stringify(cl.rows[0]));
+    check('Нарезка: сводка по сечениям', cl.gauges.length === 3, JSON.stringify(cl.gauges));
+    pr.strip = 7;
+    check('Нарезка: зачистка берётся из цен', SW.cutList().rows[0].stripA === 7, SW.cutList().rows[0].stripA);
+    pr.strip = 10;
+
+    /* ---------- 6. DRC ---------- */
+    var checks = SW.checks();
+    var msgs = checks.map(function (c) { return c.msg.replace(/<[^>]+>/g, ''); });
+    check('DRC: сечение вне диапазона контакта найдено', msgs.some(function (m) { return /вне диапазона контакта/.test(m); }), msgs.join(' | '));
+    check('DRC: указано 2 провода с неподходящим сечением', msgs.some(function (m) { return /вне диапазона контакта разъёма: 2/.test(m); }), msgs.join(' | '));
+        check('DRC: жгуты без материала (1 — hsC)', msgs.some(function (m) { return /Жгутов без материала: 1/.test(m); }), msgs.join(' | '));
+    check('DRC: предупреждение о плетении при назначенном материале', msgs.some(function (m) { return /Показывать плетение/.test(m); }), msgs.join(' | '));
+    check('DRC: не задана цена комплектующих (dtp2)', msgs.some(function (m) { return /Комплектующих без цены/.test(m); }), msgs.join(' | '));
+
+    /* ---------- 7. PDF-страницы ---------- */
+    var o = SW.exportOpts();
+    o.harness = false; o.cutlist = true; o.spec = true; o.titleBlock = true;
+    var pages = SW.exportPages(o);
+    check('PDF: есть листы спецификации и нарезки', pages.length >= 2, pages.length);
+    check('PDF: титульный блок с версией и проектом', pages[0].indexOf('SportWire Studio v') >= 0 && pages[0].indexOf('ПРОЕКТ / ИЗДЕЛИЕ') >= 0, pages[0].slice(0, 200));
+    check('PDF: нумерация листов 1 / N', pages[0].indexOf('1') >= 0 && new RegExp('>1 / ' + pages.length + '<').test(pages[0]), pages.length);
+    check('PDF: в спецификации есть строка PDM/DT и итог ВСЕГО', pages.some(function (p) { return p.indexOf('ВСЕГО') >= 0 && p.indexOf('DT 2P') >= 0; }), '');
+    check('PDF: лист нарезки содержит W1 и зачистку', pages.some(function (p) { return p.indexOf('Лист нарезки') >= 0 && p.indexOf('W1') >= 0; }), '');
+    o.titleBlock = false;
+    var pagesNoTB = SW.exportPages(o);
+    check('PDF: без титульного блока нет рамки', pagesNoTB[0].indexOf('ПРОЕКТ / ИЗДЕЛИЕ') < 0, '');
+    o.titleBlock = true; o.spec = false; o.cutlist = false; o.harness = false; o.current = false; o.formboard = false; o.checklist = false;
+    check('PDF: пустой выбор → 0 листов', SW.exportPages(o).length === 0, SW.exportPages(o).length);
+
+    /* ---------- 8. Импорт CSV ---------- */
+    var rows = SW.csvParse('От;До;Сечение;Цвет;Метка\nX1:1;X2:1;0,75;красный;A-1\nX1:2;X2:2;1.5;синий;A-2\nX1:1;X3:1;2,5;green;A-3\nX2:9;X1:1;0,5;white;A-4\nNEW1:1;X1:1;0,5;white;A-5\n');
+    check('CSV: разбор строк (6 строк × 5 колонок)', rows.length === 6 && rows[1].length === 5, JSON.stringify(rows));
+    var plan = SW.importPlan(rows);
+    check('Импорт: 4 строки к импорту', plan.good === 4, JSON.stringify({ good: plan.good, reasons: plan.reasons }));
+    check('Импорт: 1 строка пропущена (нет контакта X2:9)', plan.skipped === 1 && /X2/.test(plan.reasons[0]) && /9/.test(plan.reasons[0]), JSON.stringify(plan.reasons));
+    check('Импорт: новый разъём только NEW1', plan.newComps.NEW1 && !plan.newComps.X1, JSON.stringify(Object.keys(plan.newComps || {})));
+    check('Импорт: цвета распознаны (green→зеленый)', plan.rows[2].colorName === 'зеленый', plan.rows[2].colorName);
+    check('Импорт: пропуск — у X2 нет контакта 9', plan.reasons.some(function (r) { return /X2/.test(r) && /9/.test(r); }), JSON.stringify(plan.reasons));
+    /* XLSX */
+    var b64 = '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';
+    var bin = atob(b64), u8 = new Uint8Array(bin.length);
+    for (var bi = 0; bi < bin.length; bi++) u8[bi] = bin.charCodeAt(bi);
+    var xrows = await SW.xlsxRows(u8.buffer);
+    check('XLSX: прочитаны строки (7: заголовок + 6)', xrows.length === 7, xrows.length + ' :: ' + JSON.stringify(xrows.slice(0, 2)));
+    var xplan = SW.importPlan(xrows);
+    check('XLSX: 5 строк к импорту (A1/B1 новые)', xplan.good === 5, JSON.stringify({ good: xplan.good, skipped: xplan.skipped, reasons: xplan.reasons }));
+    check('XLSX: 1 пропущена (сечение 22)', xplan.skipped === 1, JSON.stringify(xplan.reasons));
+    check('XLSX: колонки распознаны (пин от/до)', xplan.columns.fromPin !== undefined && xplan.columns.toPin !== undefined && xplan.columns.gauge !== undefined && xplan.columns.color !== undefined, JSON.stringify(xplan.columns));
+
+    /* ---------- 9. Рендер вкладок ---------- */
+    var specTab = document.querySelector('.side.right .side-tab[data-tab="spec"]');
+    specTab.click();
+    await sleep(200);
+    var ins = document.getElementById('inspector');
+    var specText = ins.textContent;
+    check('Спецификация: рендер без undefined', specText.indexOf('undefined') < 0, specText.slice(specText.indexOf('undefined') - 80, specText.indexOf('undefined') + 40));
+    check('Спецификация: есть строка PDM и контакты', specText.indexOf('DT 2P') >= 0 && specText.indexOf('контакты для') >= 0, '');
+    check('Спецификация: наценка и итог', specText.indexOf('Наценка 10 %') >= 0 && specText.indexOf('Итого') >= 0, '');
+    var cutTab = document.querySelector('.side.right .side-tab[data-tab="cutlist"]');
+    cutTab.click();
+    await sleep(200);
+    var cutText = ins.textContent;
+    check('Нарезка: вкладка рендерится', cutText.indexOf('ЛИСТ НАРЕЗКИ') >= 0 || cutText.indexOf('Лист нарезки') >= 0, cutText.slice(0, 100));
+    check('Нарезка: есть W1 и сводка', cutText.indexOf('W1') >= 0 && cutText.indexOf('Сводка по сечениям') >= 0, cutText.slice(0, 200));
+    /* проверки */
+    document.getElementById('btnChecksTop').click();
+    await sleep(200);
+    var chkText = ins.textContent;
+    check('Проверки: вкладка показывает производственные пункты', chkText.indexOf('вне диапазона контакта') >= 0, chkText.slice(0, 200));
+    /* применение импорта XLSX на практике */
+    var nComp0 = P.components.length, nWire0 = P.wires.length;
+    SW.applyImport(xplan);
+    await sleep(200);
+    check('Применение импорта: +2 разъёма', P.components.length === nComp0 + 2, P.components.length + ' vs ' + (nComp0 + 2));
+    check('Применение импорта: +5 проводов', P.wires.length === nWire0 + 5, P.wires.length + ' vs ' + (nWire0 + 5));
+    check('Применение импорта: созданы A1 и B1', P.components.some(function (c) { return c.ref === 'A1'; }) && P.components.some(function (c) { return c.ref === 'B1'; }), P.components.map(function (c) { return c.ref; }).join(','));
+    /* ================= ЭТАП 2: форма жгута, сечение и покрытие, добавки ================= */
+    /* новый чистый проект: 2 разъёма, 2 жгута, излом-сросток */
+    P.components.length = 0; P.wires.length = 0;
+    P.harness.nodes.length = 0; P.harness.segments.length = 0; P.harness.pos = {};
+    delete P.harness.formboard; delete P.harness.braid;
+    delete P.contactDepth; delete P.backshell;
+    P.harness.braid = { enabled: true, show: false, alternate: true, pitch: 50 };
+    var cA = SW.addComponent('dt2', 100, 100); cA.ref = 'X1';
+    var cB = SW.addComponent('dt2', 700, 100); cB.ref = 'X2';
+    function mkseg(a, b, lenM, mat) {
+      var s = { id: 'hs' + Math.random().toString(36).slice(2, 7), a: a, b: b };
+      if (lenM) s.lenM = lenM; if (mat) s.mat = mat;
+      P.harness.segments.push(s); return s;
+    }
+    P.harness.nodes.push({ id: 'nB', x: 400, y: 100, kind: 'butt' });
+    var seg1 = mkseg(cA.id, 'nB', 0.8, 'corr-pvc');
+    var seg2 = mkseg('nB', cB.id, 1.2, 'corr-pvc');
+    function w2(a, ap, b, bp, gauge, colorName, label) {
+      var wc = wireColorByName(colorName) || { c1: '#c62828', c2: null };
+      var w = { id: 'ws2' + P.wires.length + '_' + Math.random().toString(36).slice(2, 5), a: { c: a.id, p: ap }, b: { c: b.id, p: bp }, color: wc.c1, color2: wc.c2 || null, colorName: colorName, gauge: gauge, label: label || ('W' + (P.wires.length + 1)), offset: 0 };
+      P.wires.push(w); return w;
+    }
+    w2(cA, '1', cB, '1', 0.75, 'красный', 'W1');
+    w2(cA, '2', cB, '2', 0.75, 'синий', 'W2');
+    w2(cA, '1', cB, '2', 1.5, 'черный', 'W3');
+    P.scale = 5; P.margin = 15;
+    SW.render();
+    await sleep(200);
+
+    /* --- подбор покрытия --- */
+    var f1 = SW.hMatFit('corr-pvc', 7.9);
+    check('Подбор: гофра ПВХ Ø7,9 → Ø8', f1.ok && f1.size === 8, JSON.stringify(f1));
+    var f2 = SW.hMatFit('corr-pvc', 9.0);
+    check('Подбор: гофра ПВХ Ø9,0 → Ø10', f2.ok && f2.size === 10, JSON.stringify(f2));
+    var f3 = SW.hMatFit('corr-pvc', 60);
+    check('Подбор: гофра ПВХ Ø60 → не подходит', !f3.ok && f3.status === 'big', JSON.stringify(f3));
+    var f4 = SW.hMatFit('hs-21', 5);
+    check('Подбор: термоусадка 2:1 при пучке 5 мм → Ø6 (после усадки 3 мм)', f4.ok && f4.size === 6, JSON.stringify(f4));
+    var f5 = SW.hMatFit('hs-21', 41);
+    check('Подбор: термоусадка 2:1 при пучке 41 мм → не подходит', !f5.ok && f5.status === 'big', JSON.stringify(f5));
+    var f6 = SW.hMatFit('hs-41-glue', 1.2);
+    check('Подбор: термоусадка 4:1 при 1,2 мм → Ø6 свободно (не обожмёт)', !f6.ok && f6.status === 'loose', JSON.stringify(f6));
+    var f7 = SW.hMatFit('cobra', 20);
+    check('Подбор: Кобра 4–30 мм при 20 мм → подходит', f7.ok && f7.status === 'ok', JSON.stringify(f7));
+    var f8 = SW.hMatFit('cobra', 31);
+    check('Подбор: Кобра при 31 мм → не подходит', !f8.ok && f8.status === 'big', JSON.stringify(f8));
+    var f9 = SW.hMatFitBest(12);
+    check('Подбор: рекомендация для Ø12 — гофра ПВХ', f9 && f9.id === 'corr-pvc', JSON.stringify(f9));
+    var f10 = SW.hMatFit('corr-pvc', 0);
+    check('Подбор: без проводов → «na»', !f10.ok && f10.status === 'na', JSON.stringify(f10));
+
+    /* --- диаметр пучка и сечение --- */
+    var hst = SW.harness();
+    var bdl = hst.list;
+    check('Жгуты: 2 логических жгута (сросток делит)', bdl.length === 2, bdl.length);
+    var b0 = bdl[0];
+    var d0 = SW.bundlePackOuterD(b0, null);
+    check('Ø пучка рассчитан по жилам (> 2 мм)', d0 > 2, d0);
+    check('Сечение пучка > 0', b0.area > 0, b0.area);
+
+    /* --- добавка на посадку контакта и бэкшелл --- */
+    var wl0 = wireLengthM_test('W1');
+    P.contactDepth = 8; P.backshell = 12;
+    SW.render();
+    await sleep(150);
+    var wl1 = wireLengthM_test('W1');
+    check('Добавка: +40 мм на провод (8+12 на каждый из 2 концов)', Math.abs((wl1 - wl0) - 0.04) < 1e-9, wl0 + ' → ' + wl1);
+    var clAdd = SW.cutList();
+    check('Нарезка: длина включает добавку', Math.abs(clAdd.rows[0].len - wl1) < 1e-9, clAdd.rows[0].len);
+    P.contactDepth = 0; P.backshell = 0;
+    SW.render();
+    await sleep(150);
+    function wireLengthM_test(label) { var w = P.wires.filter(function (x) { return x.label === label; })[0]; return SW.cutList().rows.filter(function (r) { return r.wireId === w.id; })[0].len; }
+
+    /* --- форма жгута 1:1 --- */
+    P.harness.braid.show = false;
+    var fcfg = SW.formboardCfg();
+    check('Форма: по умолчанию выключена', fcfg.on === false, fcfg.on);
+    SW.state.viewMode = 'harness';
+    document.body.classList.add('mode-harness');
+    SW.state.sel = {};
+    fcfg.on = true; fcfg.radius = 0;
+    SW.render();
+    await sleep(200);
+    var fb = SW.formboard();
+    check('Форма: 2 жгута с полилиниями', fb.bundles.length === 2 && fb.bundles[0].pts.length >= 2, fb.bundles.length);
+    function polyLen(pts) { var s = 0; for (var i = 0; i < pts.length - 1; i++) s += Math.hypot(pts[i + 1].x - pts[i].x, pts[i + 1].y - pts[i].y); return s; }
+    check('Форма: длина Ж1 = 800 мм (реальная)', Math.abs(polyLen(fb.bundles[0].pts) - 800) < 0.5, polyLen(fb.bundles[0].pts));
+    check('Форма: длина Ж2 = 1200 мм', Math.abs(polyLen(fb.bundles[1].pts) - 1200) < 0.5, polyLen(fb.bundles[1].pts));
+    var bend = fb.bundles[0].pts[fb.bundles[0].pts.length - 1];
+    check('Форма: жгуты стыкуются в сростке', Math.hypot(bend.x - fb.bundles[1].pts[0].x, bend.y - fb.bundles[1].pts[0].y) < 0.01, JSON.stringify(bend));
+    check('Форма: панели A4 (A1, A2, …)', fb.tiles.length >= 1 && fb.tiles[0].label === 'A1', JSON.stringify(fb.tiles.map(function (t) { return t.label; })));
+    check('Форма: габарит помещается в панели', fb.bbox.x >= 0 && fb.bbox.y >= 0 && fb.bbox.x + fb.bbox.w <= fb.cols * 280 + 0.01 && fb.bbox.y + fb.bbox.h <= fb.rows * 190 + 0.01, JSON.stringify(fb.bbox) + ' cols=' + fb.cols + ' rows=' + fb.rows);
+    var lwHtml = document.getElementById('layerWires').innerHTML;
+    check('Форма: канва рисует панели и подпись 1:1', lwHtml.indexOf('форма жгута 1:1') >= 0, lwHtml.slice(0, 160));
+    check('Форма: на канве подпись жгута с длиной и диаметром', lwHtml.indexOf('Ж1 · 0,80 м · Ø') >= 0, '');
+    var fbp = SW.fbPages(0, fb.tiles.length);
+    check('Форма: PDF-листы 280×190 мм с пометкой 1:1', fbp.length === fb.tiles.length && fbp[0].indexOf('width="280mm"') >= 0 && fbp[0].indexOf('height="190mm"') >= 0 && fbp[0].indexOf('Форма жгута 1:1') >= 0, fbp[0].slice(0, 290));
+    check('Форма: PDF-лист содержит подвал с панелью A1', fbp[0].indexOf('панель A1') >= 0 && fbp[0].indexOf('лист 1 / ' + fb.tiles.length) >= 0, '');
+    /* радиус изгиба */
+    fcfg.radius = 40;
+    var fbR = SW.formboard();
+    check('Форма: радиус изгиба влияет на кэш/раскладку', fbR.bundles.length === 2, fbR.bundles.length);
+    fcfg.radius = 0;
+    /* экспорт: листы формы добавляются в PDF-пакет */
+    var o2 = SW.exportOpts(); o2.current = false; o2.harness = false; o2.spec = false; o2.cutlist = false; o2.formboard = true; o2.checklist = false; o2.titleBlock = true;
+    var pages2 = SW.exportPages(o2);
+    check('PDF-пакет: только форма → листы fb-sheet', pages2.length === fb.tiles.length && pages2.every(function (p) { return p.indexOf('class="pdf-sheet fb-sheet"') >= 0; }), pages2.length);
+    o2.spec = true; o2.cutlist = true; o2.harness = true;
+    var pages3 = SW.exportPages(o2);
+    check('PDF-пакет: спецификация+нарезка+жгуты+форма, нумерация сквозная', pages3.length > fb.tiles.length && pages3[pages3.length - 1].indexOf('лист ' + pages3.length + ' / ' + pages3.length) >= 0, pages3.length + ' :: ' + pages3[pages3.length - 1].slice(-260));
+    /* вывод формы при выключенном режиме не ломает обычный лист */
+    fcfg.on = false; SW.render(); await sleep(150);
+    var lwHtml2 = document.getElementById('layerWires').innerHTML;
+    check('Форма: выключение возвращает обычную канву жгутов', lwHtml2.indexOf('форма жгута 1:1') < 0 && lwHtml2.indexOf('h-len-label') >= 0, lwHtml2.slice(0, 120));
+
+    /* --- инспектор жгута: сечение и подбор --- */
+    SW.state.viewMode = 'harness'; SW.state.rightTab = 'props';
+    SW.state.sel = {}; SW.state.sel[b0.id] = true;
+    SW.render();
+    await sleep(200);
+    var insText = document.getElementById('inspector').textContent;
+    check('Инспектор жгута: раздел «Сечение и покрытие»', insText.indexOf('СЕЧЕНИЕ И ПОКРЫТИЕ') >= 0 || insText.indexOf('Сечение и покрытие') >= 0, insText.slice(0, 160));
+    check('Инспектор жгута: подбор по диаметру и список материалов', insText.indexOf('Подбор по диаметру пучка') >= 0 && insText.indexOf('Кобра') >= 0, insText.slice(0, 260));
+    check('Инспектор жгута: текущий материал отмечен как подходящий', insText.indexOf('подходит для пучка') >= 0, '');
+    check('Инспектор жгута: есть кнопка «Назначить» для подбора', document.querySelectorAll('[data-act="fitMat"]').length >= 5, document.querySelectorAll('[data-act="fitMat"]').length);
+    /* применить неподходящий материал: много проводов на один жгут */
+    for (var k = 0; k < 70; k++) { var wx = { id: 'wbig' + k, a: { c: cA.id, p: '1' }, b: { c: cB.id, p: '1' }, color: '#c62828', color2: null, colorName: 'красный', gauge: 6, label: 'WB' + k, offset: 0 }; P.wires.push(wx); }
+    SW.render(); await sleep(200);
+    var b0b = SW.harness().list[0];
+    var dB = SW.bundlePackOuterD(b0b, null);
+    check('Ø большого пучка > 30 мм', dB > 30, dB);
+    var fBig = SW.hMatFit('hs-31-glue', dB);
+    check('Подбор: термоусадка 3:1 не подходит для большого пучка', !fBig.ok && fBig.status === 'big', JSON.stringify(fBig));
+    b0b.seg.mat = 'hs-31-glue';
+    for (var si2 = 0; si2 < SW.harness().list[0].segIds.length; si2++) { var sid2 = SW.harness().list[0].segIds[si2]; P.harness.segments.forEach(function (s) { if (s.id === sid2) s.mat = 'hs-31-glue'; }); }
+    SW.render(); await sleep(200);
+    var chk2 = SW.checks().map(function (c) { return c.msg.replace(/<[^>]+>/g, ''); });
+    check('DRC: материал не подходит по диаметру пучка', chk2.some(function (m) { return /не подходит по диаметру пучка/.test(m); }), chk2.join(' | '));
+    var insText2 = document.getElementById('inspector').textContent;
+    check('Инспектор: предупреждение о неподходящем материале', insText2.indexOf('не подходит') >= 0 || insText2.indexOf('больше максимального') >= 0, insText2.slice(0, 200));
+    /* форма с большим пучком: панели */
+    SW.formboardCfg().on = true; SW.render(); await sleep(200);
+    var fb2 = SW.formboard();
+    check('Форма: большой пучок учитывается в толщине', fb2.bundles[0].outerD > 30, fb2.bundles[0].outerD);
+    SW.formboardCfg().on = false;
+    SW.state.sel = {};
+    SW.render();
+    await sleep(150);
+
+    /* --- формат листа формы (A4/A3/A2) --- */
+    SW.formboardCfg().on = true; SW.formboardCfg().sheet = 'a3';
+    SW.render(); await sleep(200);
+    var fbA3 = SW.formboard();
+    check('Форма A3: лист 400×270, панелей меньше', fbA3.sheet === 'a3' && fbA3.tiles.length < fb.tiles.length && fbA3.tiles[0].x === 0, fbA3.tiles.length + ' vs ' + fb.tiles.length);
+    var pagesA3 = SW.fbPages(0, fbA3.tiles.length);
+    check('Форма A3: PDF-лист 400×270 мм с data-sheet=a3', pagesA3[0].indexOf('width="400mm"') >= 0 && pagesA3[0].indexOf('height="270mm"') >= 0 && pagesA3[0].indexOf('data-sheet="a3"') >= 0, pagesA3[0].slice(0, 240));
+    SW.formboardCfg().sheet = 'a2';
+    var fbA2 = SW.formboard();
+    check('Форма A2: лист 560×380, панелей ещё меньше', fbA2.sheet === 'a2' && fbA2.tiles.length < fbA3.tiles.length, fbA2.tiles.length);
+    SW.formboardCfg().sheet = 'a4';
+    var fbA4 = SW.formboard();
+    check('Форма A4: возврат к 280×190', fbA4.sheet === 'a4' && fbA4.tiles.length === fb.tiles.length, fbA4.tiles.length);
+    SW.formboardCfg().on = false; SW.state.sel = {}; SW.render(); await sleep(150);
+
+    /* ================= ЭТАП 3: ревизии, чек-лист, HTML-отчёт, каталог, MCP ================= */
+    P.components.length = 0; P.wires.length = 0;
+    P.harness.nodes.length = 0; P.harness.segments.length = 0; P.harness.pos = {};
+    delete P.buildCheck; delete P.harness.formboard;
+    P.harness.braid = { enabled: true, show: true, alternate: true, pitch: 50 };
+    P.title = 'Тест этапа 3'; P.car = 'Тестовая'; P.author = 'Тест'; P.date = '21.12.2026';
+    P.scale = 5; P.margin = 15; P.contactDepth = 0; P.backshell = 0;
+    SW.formboardCfg().on = false;
+    try { localStorage.removeItem('sportwire.revisions.v1'); } catch (e) { }
+    SW.state.viewMode = 'schem'; SW.state.sel = {}; SW.state.revDiff = null; SW.state.revDel = null; SW.state.revRestore = null; SW.state.clHideDone = false;
+    document.querySelectorAll('.view-btn').forEach(function (x) { x.classList.toggle('active', x.dataset.view === 'schem'); });
+    document.body.classList.remove('mode-harness', 'mode-3d', 'mode-principal');
+    var rA = SW.addComponent('dt4', 200, 200); rA.ref = 'X1';
+    var rB = SW.addComponent('dt4', 800, 200); rB.ref = 'X2';
+    function w3(a, ap, b, bp, g, col, label) {
+      var wc = wireColorByName(col) || { c1: '#c62828', c2: null };
+      var w = { id: 'wt3_' + P.wires.length + '_' + Math.random().toString(36).slice(2, 5), a: { c: a.id, p: ap }, b: { c: b.id, p: bp }, color: wc.c1, color2: wc.c2 || null, colorName: col, gauge: g, label: label, offset: 0 };
+      P.wires.push(w); return w;
+    }
+    w3(rA, '1', rB, '1', 0.75, 'красный', 'W1');
+    w3(rA, '2', rB, '2', 0.75, 'синий', 'W2');
+    w3(rA, '3', rB, '3', 1.5, 'черный', 'W3');
+    SW.render(); await sleep(200);
+
+    /* --- ревизии --- */
+    check('Ревизии: изначально пусто', SW.projectRevisions().length === 0, SW.projectRevisions().length);
+    var rv1 = SW.createRevision('Базовая', 'исходная схема');
+    check('Ревизии: создана «Базовая»', rv1 && rv1.name === 'Базовая' && rv1.note === 'исходная схема' && rv1.stats.wires === 3, JSON.stringify(rv1 && rv1.stats));
+    check('Ревизии: хранятся в localStorage по ключу проекта', (function () { var all = JSON.parse(localStorage.getItem('sportwire.revisions.v1') || '{}'); var l = all[SW.revisionsKey()]; return Array.isArray(l) && l.length === 1 && l[0].id === rv1.id; })(), SW.revisionsKey());
+    w3(rA, '4', rB, '4', 2.5, 'зеленый', 'W4');
+    SW.render(); await sleep(120);
+    var rv2 = SW.createRevision('', '');
+    check('Ревизии: пустое имя получает автоназвание', rv2 && /^Ревизия 2/.test(rv2.name) && rv2.stats.wires === 4, rv2 && rv2.name);
+    check('Ревизии: их две, новые сверху', SW.projectRevisions().length === 2 && SW.projectRevisions()[0].id === rv2.id, SW.projectRevisions().map(function (r) { return r.name; }).join(' | '));
+    /* вкладка «Ревизии» в правой панели */
+    document.querySelector('.side.right .side-tab[data-tab="revs"]').click();
+    var revHtml = document.getElementById('inspector').innerHTML;
+    check('Ревизии: вкладка показывает список и кнопки', revHtml.indexOf('Ревизии проекта') >= 0 && revHtml.indexOf('Базовая') >= 0 && revHtml.indexOf('data-act="revDiff"') >= 0 && revHtml.indexOf('data-act="revRestore"') >= 0 && revHtml.indexOf('data-act="revDelete"') >= 0, revHtml.slice(0, 120));
+    /* сравнение с текущим состоянием */
+    var dbtn = document.querySelector('[data-act="revDiff"][data-rev="' + rv1.id + '"]');
+    check('Ревизии: кнопка «Сравнить» есть у базовой', !!dbtn, '');
+    if (dbtn) dbtn.click();
+    await sleep(80);
+    var diffHtml = document.getElementById('inspector').innerHTML;
+    check('Ревизии: сравнение показывает добавленный провод W4', diffHtml.indexOf('rev-diff') >= 0 && diffHtml.indexOf('+ Провод W4') >= 0 && diffHtml.indexOf('class="add"') >= 0, diffHtml.slice(diffHtml.indexOf('rev-diff'), diffHtml.indexOf('rev-diff') + 220));
+    var closeDiff = document.querySelector('[data-act="revDiff"][data-rev="' + rv1.id + '"]');
+    if (closeDiff) closeDiff.click(); await sleep(60);
+    check('Ревизии: повторное нажатие скрывает сравнение', document.getElementById('inspector').innerHTML.indexOf('rev-diff') < 0, '');
+    /* откат: два нажатия (подтверждение) */
+    var rbtn = document.querySelector('[data-act="revRestore"][data-rev="' + rv1.id + '"]');
+    if (rbtn) rbtn.click(); await sleep(60);
+    var rbtn2 = document.querySelector('[data-act="revRestore"][data-rev="' + rv1.id + '"]');
+    check('Ревизии: откат просит подтверждение', !!rbtn2 && rbtn2.textContent.indexOf('Точно') >= 0, rbtn2 && rbtn2.textContent);
+    if (rbtn2) rbtn2.click(); await sleep(350);
+    P = SW.project;
+    check('Ревизии: откат вернул 3 провода (W4 исчез)', P.wires.length === 3 && !P.wires.some(function (w) { return w.label === 'W4'; }), P.wires.length);
+    check('Ревизии: перед откатом создан автоснимок', SW.projectRevisions().length === 3 && SW.projectRevisions()[0].name === 'Авто перед откатом' && SW.projectRevisions()[0].stats.wires === 4, SW.projectRevisions().map(function (r) { return r.name + '/' + r.stats.wires; }).join(' | '));
+    check('Ревизии: после отката открыта вкладка ревизий', SW.state.rightTab === 'revs' && document.getElementById('inspector').innerHTML.indexOf('Ревизии проекта') >= 0, SW.state.rightTab);
+    /* удаление ревизии подтверждается двумя нажатиями */
+    var midRev = SW.projectRevisions().filter(function (r) { return r.name === 'Базовая'; })[0];
+    var delN0 = SW.projectRevisions().length;
+    var d1 = document.querySelector('[data-act="revDelete"][data-rev="' + midRev.id + '"]');
+    if (d1) d1.click(); await sleep(60);
+    var d2 = document.querySelector('[data-act="revDelete"][data-rev="' + midRev.id + '"]');
+    check('Ревизии: удаление просит подтверждение', !!d2 && d2.textContent.indexOf('Удалить?') >= 0, d2 && d2.textContent);
+    if (d2) d2.click(); await sleep(100);
+    check('Ревизии: ревизия удалена', SW.projectRevisions().length === delN0 - 1 && !SW.projectRevisions().some(function (r) { return r.id === midRev.id; }), SW.projectRevisions().length);
+
+    /* --- чек-лист сборки --- */
+    var ck = SW.checklist();
+    var stTitles = ck.stages.map(function (s) { return s.title; }).join(' | ');
+    check('Чек-лист: 7 этапов сборки', ck.stages.length === 7 && stTitles.indexOf('Нарезка проводов') >= 0 && stTitles.indexOf('Зачистка концов') >= 0 && stTitles.indexOf('Обжим контактов') >= 0 && stTitles.indexOf('Вставка в колодки') >= 0 && stTitles.indexOf('Сборка жгутов') >= 0 && stTitles.indexOf('Прозвонка') >= 0 && stTitles.indexOf('Финальная проверка') >= 0, stTitles);
+    check('Чек-лист: пункты строятся из проводов (нарезка=3, прозвонка=3)', ck.stages[0].items.length === 3 && ck.stages[5].items.length === 3 && ck.total === ck.stages.reduce(function (s, x) { return s + x.items.length; }, 0), ck.total);
+    check('Чек-лист: в начале ничего не отмечено', ck.done === 0 && ck.pct === 0, ck.done + '/' + ck.total);
+    document.querySelector('.side.right .side-tab[data-tab="build"]').click();
+    var clHtml = document.getElementById('inspector').innerHTML;
+    check('Чек-лист: вкладка «Сборка» показывает прогресс и пункты', clHtml.indexOf('Чек-лист сборки') >= 0 && clHtml.indexOf('cl-item') >= 0 && clHtml.indexOf('data-cl="cut:') >= 0 && clHtml.indexOf('Нарезать W1') >= 0, clHtml.slice(0, 150));
+    var firstCb = document.querySelector('#inspector input[data-cl]');
+    check('Чек-лист: чекбоксы пунктов присутствуют', !!firstCb, '');
+    var firstClId = firstCb ? firstCb.getAttribute('data-cl') : '';
+    if (firstCb) firstCb.click();
+    await sleep(120);
+    var ck2 = SW.checklist();
+    check('Чек-лист: клик по чекбоксу отмечает пункт', ck2.done === 1 && ck2.pct > 0 && ck2.stages[0].items.filter(function (it) { return it.id === firstClId; })[0].done === true, ck2.done + ' ' + firstClId);
+    check('Чек-лист: отметка хранится в проекте (buildCheck)', P.buildCheck && P.buildCheck[firstClId] && P.buildCheck[firstClId].done === true && JSON.stringify(P).indexOf('buildCheck') >= 0, '');
+    check('Чек-лист: отмеченный пункт получает класс done', document.getElementById('inspector').innerHTML.indexOf('cl-item done') >= 0, '');
+    var cb2 = document.querySelector('#inspector input[data-cl="' + firstClId + '"]');
+    if (cb2) cb2.click(); await sleep(100);
+    check('Чек-лист: снятие отметки возвращает 0', SW.checklist().done === 0 && !P.buildCheck[firstClId], SW.checklist().done);
+    /* отметка + «скрыть выполненные» + сброс */
+    var cutItemId = SW.checklist().stages[0].items[0].id;
+    SW.setChecklistItem(cutItemId, true);
+    if (SW.state.rightTab !== 'build') document.querySelector('.side.right .side-tab[data-tab="build"]').click();
+    else document.getElementById('inspector').innerHTML = '';
+    document.querySelector('.side.right .side-tab[data-tab="spec"]').click();
+    document.querySelector('.side.right .side-tab[data-tab="build"]').click();
+    check('Чек-лист: прогресс отображается в вкладке после отметки', document.getElementById('inspector').innerHTML.indexOf('1</b> из') >= 0 || document.getElementById('inspector').textContent.indexOf('1 из') >= 0, document.getElementById('inspector').textContent.slice(0, 80));
+    var hideBtn = document.querySelector('[data-act="clHide"]');
+    if (hideBtn) hideBtn.click(); await sleep(80);
+    check('Чек-лист: «Скрыть выполненные» убирает отмеченный пункт', document.getElementById('inspector').innerHTML.indexOf('data-cl="' + cutItemId + '"') < 0, '');
+    var hideBtn2 = document.querySelector('[data-act="clHide"]');
+    if (hideBtn2) hideBtn2.click(); await sleep(80);
+    check('Чек-лист: «Показать все» возвращает пункт', document.getElementById('inspector').innerHTML.indexOf('data-cl="' + cutItemId + '"') >= 0, '');
+    var resetBtn = document.querySelector('[data-act="clReset"]');
+    if (resetBtn) resetBtn.click(); await sleep(100);
+    check('Чек-лист: «Сбросить отметки» очищает прогресс', SW.checklist().done === 0 && !P.buildCheck[cutItemId], SW.checklist().done);
+    /* отметка → PDF-лист чек-листа */
+    SW.setChecklistItem(cutItemId, true);
+    var oCL = SW.exportOpts(); oCL.current = false; oCL.harness = false; oCL.spec = false; oCL.cutlist = false; oCL.formboard = false; oCL.checklist = true; oCL.titleBlock = false;
+    var clPages = SW.exportPages(oCL);
+    check('Чек-лист: страница PDF формируется', clPages.length >= 1 && clPages[0].indexOf('Чек-лист сборки') >= 0 && clPages[0].indexOf('Отметка') >= 0 && clPages[0].indexOf('Нарезать W1') >= 0, clPages.length + ' ' + (clPages[0] || '').slice(0, 120));
+    check('Чек-лист: в PDF отмеченный пункт помечен «сделано»', clPages[0].indexOf('сделано') >= 0, '');
+    check('Чек-лист: по умолчанию включён в PDF-пакет', SW.exportOpts().checklist === true, SW.exportOpts().checklist);
+    var oDef = { current: false, harness: false, spec: false, cutlist: false, formboard: false, checklist: true, titleBlock: true };
+    var allPages = SW.exportPages(oDef);
+    check('Чек-лист: попадает в общий PDF-пакет с титульным блоком', allPages.length >= 1 && allPages[0].indexOf('Чек-лист сборки') >= 0 && allPages[0].indexOf('ЛИСТ') >= 0, allPages.length);
+
+    /* --- HTML-отчёт для пересылки --- */
+    var sh = SW.shareHtml();
+    check('HTML-отчёт: самостоятельный документ', sh.indexOf('<!DOCTYPE html>') === 0 && sh.indexOf('<svg') >= 0 && sh.indexOf('</html>') > 0 && sh.indexOf('<script') < 0, sh.length);
+    check('HTML-отчёт: шапка с проектом и пометкой «только для просмотра»', sh.indexOf('Тест этапа 3') >= 0 && sh.indexOf('только для просмотра') >= 0 && sh.indexOf('не редактируется') >= 0, '');
+    check('HTML-отчёт: содержит спецификацию и чек-лист', sh.indexOf('Спецификация') >= 0 && sh.indexOf('Чек-лист сборки') >= 0, '');
+    check('HTML-отчёт: вёрстка для печати и автономный CSS', sh.indexOf('@media print') >= 0 && sh.indexOf('<style>') >= 0, '');
+
+    /* --- каталог разъёмов --- */
+    var cat = SW.catalog();
+    check('Каталог: содержит встроенные серии', cat.length >= 8 && cat.some(function (e) { return e.series === 'DT'; }) && cat.some(function (e) { return e.series === 'DTM'; }) && cat.some(function (e) { return e.series === 'DTP'; }), cat.length + ' :: ' + cat.map(function (e) { return e.series; }).filter(function (v, i, a) { return a.indexOf(v) === i; }).join(','));
+    check('Каталог: у всех типов есть контакты и диапазон сечения', cat.every(function (e) { return e.pins > 0; }) && cat.filter(function (e) { return e.gaugeMin != null; }).length > 0, '');
+    var made1 = SW.catalogImport('[{"name":"Тест-разъём 4P","prefix":"XT","pins":4,"gaugeMin":0.5,"gaugeMax":2.5}]', 'test.json');
+    check('Каталог: импорт JSON добавляет свой разъём', made1 === 1, made1);
+    var madeEntry = SW.catalog().filter(function (e) { return e.name === 'Тест-разъём 4P'; })[0];
+    check('Каталог: импортированный разъём — 4 контакта, диапазон сечения', !!madeEntry && madeEntry.pins === 4 && madeEntry.gaugeMin === 0.5 && madeEntry.gaugeMax === 2.5 && madeEntry.custom === true, JSON.stringify(madeEntry));
+    var made2 = SW.catalogImport('name;prefix;pins\nРазъём CSV 2P;XC;2\n', 'c.csv');
+    check('Каталог: импорт CSV добавляет разъём', made2 === 1 && SW.catalog().some(function (e) { return e.name === 'Разъём CSV 2P' && e.pins === 2; }), made2);
+    var madeBad = SW.catalogImport('просто текст без колонок', 'bad.txt');
+    check('Каталог: непонятный файл отклоняется без добавления', madeBad === 0, madeBad);
+    document.querySelector('.side.left .side-tab[data-tab="lib"]').click();
+    check('Каталог: кнопка «Каталог…» в палитре', !!document.getElementById('btnCatalog'), '');
+    var nCompBefore = P.components.length;
+    var cbBtn = document.getElementById('btnCatalog');
+    if (cbBtn) cbBtn.click(); await sleep(80);
+    check('Каталог: окно открывается', document.getElementById('catalogModal') && document.getElementById('catalogModal').hidden === false && document.getElementById('catBody').innerHTML.indexOf('Добавить на схему') >= 0, '');
+    var rowAdd = madeEntry ? document.querySelector('[data-cat-add="' + madeEntry.id + '"]') : null;
+    check('Каталог: импортированный разъём есть в списке окна', !!rowAdd, '');
+    if (rowAdd) rowAdd.click(); await sleep(120);
+    check('Каталог: «Добавить на схему» создаёт компонент', P.components.length === nCompBefore + 1 && P.components[P.components.length - 1].type === madeEntry.id, P.components.length + ' vs ' + nCompBefore);
+    var catDone = document.getElementById('catDone');
+    if (catDone) catDone.click(); await sleep(60);
+    check('Каталог: окно закрывается', document.getElementById('catalogModal').hidden === true, '');
+
+    /* --- MCP поверх window.SW --- */
+    check('MCP: 20 инструментов, имена уникальны', SW.mcp.tools.length >= 20 && (function () { var seen = {}, ok = true; SW.mcp.tools.forEach(function (t) { if (seen[t.name]) ok = false; seen[t.name] = 1; if (!t.inputSchema) ok = false; }); return ok; })(), SW.mcp.tools.length);
+    var initRes = SW.mcp.handle({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2024-11-05' } });
+    check('MCP: initialize отвечает protocolVersion и serverInfo', initRes.id === 1 && initRes.result.protocolVersion === '2024-11-05' && initRes.result.serverInfo.name === 'sportwire-studio' && initRes.result.capabilities.tools, JSON.stringify(initRes.result).slice(0, 120));
+    check('MCP: notifications не дают ответа', SW.mcp.handle({ jsonrpc: '2.0', method: 'notifications/initialized' }) === null, '');
+    var listRes = SW.mcp.handle({ jsonrpc: '2.0', id: 2, method: 'tools/list' });
+    check('MCP: tools/list содержит add_wire со схемой', listRes.result.tools.length === SW.mcp.tools.length && listRes.result.tools.some(function (t) { return t.name === 'add_wire' && t.inputSchema.required.indexOf('from') >= 0 && t.inputSchema.required.indexOf('to') >= 0; }), listRes.result.tools.length);
+    function mcpCall(name, args) {
+      var r = SW.mcp.handle({ jsonrpc: '2.0', id: 9, method: 'tools/call', params: { name: name, arguments: args || {} } });
+      var txt = r.result.content[0].text;
+      var data = null; try { data = JSON.parse(txt); } catch (e) { data = txt; }
+      return { isErr: !!r.result.isError, data: data, raw: r };
+    }
+    var mSum = mcpCall('project_summary');
+    check('MCP: project_summary возвращает сводку', !mSum.isErr && mSum.data.title === 'Тест этапа 3' && mSum.data.components === 3 && mSum.data.wires === 3, JSON.stringify(mSum.data).slice(0, 160));
+    check('MCP: list_components перечисляет разъёмы', !mcpCall('list_components').isErr && mcpCall('list_components').data.filter(function (c) { return c.ref === 'X1' || c.ref === 'X2'; }).length === 2, '');
+    check('MCP: list_wires возвращает провода с длинами', mcpCall('list_wires').data.length === 3 && mcpCall('list_wires').data[0].label === 'W1' && mcpCall('list_wires').data[0].lengthM > 0, JSON.stringify(mcpCall('list_wires').data[0]));
+    var mAdd = mcpCall('add_wire', { from: 'X1:4', to: 'X2:4', gauge: 2.5, color: 'зеленый', label: 'MCP1' });
+    check('MCP: add_wire создаёт провод по «X1:4» → «X2:4»', !mAdd.isErr && mAdd.data.ok && P.wires.length === 4 && P.wires[3].label === 'MCP1' && P.wires[3].gauge === 2.5 && P.wires[3].colorName === 'зеленый', JSON.stringify(mAdd.data).slice(0, 140));
+    var mBad = mcpCall('add_wire', { from: 'X1:99', to: 'X2:1' });
+    check('MCP: add_wire с несуществующим контактом → понятная ошибка', mBad.isErr && mBad.data.indexOf('Не найден контакт') >= 0 && P.wires.length === 4, mBad.data);
+    var mUpd = mcpCall('update_wire', { id: 'MCP1', gauge: 4, color: 'белый', label: 'MCP1B' });
+    var wM = P.wires.filter(function (w) { return w.label === 'MCP1B'; })[0];
+    check('MCP: update_wire меняет сечение, цвет и метку', !mUpd.isErr && !!wM && wM.gauge === 4 && wM.colorName === 'белый' && wM.color === '#e9e9e9', JSON.stringify(mUpd.data));
+    var mDel = mcpCall('delete_wire', { id: 'MCP1B' });
+    check('MCP: delete_wire удаляет провод', !mDel.isErr && mDel.data.ok && P.wires.length === 3, P.wires.length);
+    var mImp = mcpCall('import_wire_list', { csv: 'От;До;Сечение;Цвет;Метка\nX1:4;X2:4;0.75;серый;M2\nX2:3;X1:4;1;оранжевый;M3\n' });
+    check('MCP: import_wire_list добавляет провода из CSV', !mImp.isErr && mImp.data.ok && mImp.data.good === 2 && P.wires.length === 5 && P.wires.some(function (w) { return w.label === 'M2' && w.colorName === 'серый'; }), JSON.stringify(mImp.data).slice(0, 160));
+    var mRev = mcpCall('create_revision', { name: 'MCP-снимок', note: 'создан ИИ-клиентом' });
+    check('MCP: create_revision создаёт ревизию', !mRev.isErr && mRev.data.ok && SW.projectRevisions().some(function (r) { return r.name === 'MCP-снимок'; }), JSON.stringify(mRev.data).slice(0, 120));
+    check('MCP: list_revisions показывает ревизии', !mcpCall('list_revisions').isErr && mcpCall('list_revisions').data.some(function (r) { return r.name === 'MCP-снимок'; }), '');
+    P.buildCheck = {}; SW.setChecklistItem('__none__', false);
+    var mCl = mcpCall('checklist_get');
+    check('MCP: checklist_get возвращает этапы и прогресс', !mCl.isErr && mCl.data.total >= 10 && mCl.data.stages.length === 7 && typeof mCl.data.pct === 'number', mCl.isErr ? mCl.data : (mCl.data.total + ' ' + mCl.data.pct));
+    var clItem = mCl.data.stages[0].items[0].id;
+    var doneBefore = mCl.data.done;
+    var mTog = mcpCall('checklist_toggle', { id: clItem, done: true });
+    check('MCP: checklist_toggle отмечает пункт', !mTog.isErr && mTog.data.ok && mTog.data.done === doneBefore + 1 && SW.checklist().stages[0].items[0].done === true, JSON.stringify(mTog.data));
+    mcpCall('checklist_toggle', { id: clItem, done: false });
+    var mFb = mcpCall('formboard_info');
+    check('MCP: formboard_info отвечает числом жгутов и панелей', !mFb.isErr && typeof mFb.data.bundles === 'number' && typeof mFb.data.panels === 'number', JSON.stringify(mFb.data));
+    var mMeta = mcpCall('set_meta', { title: 'Тест этапа 3 · MCP', car: 'ВАЗ-2108' });
+    check('MCP: set_meta меняет название и автомобиль', !mMeta.isErr && P.title === 'Тест этапа 3 · MCP' && P.car === 'ВАЗ-2108' && document.getElementById('projTitle').value === 'Тест этапа 3 · MCP', JSON.stringify(mMeta.data));
+    var mCat = mcpCall('list_catalog');
+    check('MCP: list_catalog возвращает разъёмы', !mCat.isErr && mCat.data.some(function (e) { return e.id === 'dt4'; }) && mCat.data.some(function (e) { return e.name === 'Тест-разъём 4P'; }), mCat.data.length);
+    var nC2 = P.components.length;
+    var mAddC = mcpCall('add_component', { type: 'dt2', ref: 'X9' });
+    check('MCP: add_component добавляет разъём на схему', !mAddC.isErr && mAddC.data.ok && P.components.length === nC2 + 1 && P.components.some(function (c) { return c.ref === 'X9'; }), JSON.stringify(mAddC.data));
+    check('MCP: неизвестный инструмент → isError', mcpCall('nonexistent_tool').isErr, '');
+    var mUnknown = SW.mcp.handle({ jsonrpc: '2.0', id: 5, method: 'bogus/method' });
+    check('MCP: неизвестный метод → ошибка -32601', mUnknown.error && mUnknown.error.code === -32601, JSON.stringify(mUnknown.error));
+    var viaWin = JSON.parse(window.__SW_MCP(JSON.stringify({ jsonrpc: '2.0', id: 7, method: 'ping' })));
+    check('MCP: window.__SW_MCP — мост для хоста', viaWin && viaWin.id === 7 && JSON.stringify(viaWin.result) === '{}', JSON.stringify(viaWin));
+    /* --- HTML-отчёт: без дубля листа «Жгуты» в режиме жгутов и с обоими видами из схемы --- */
+    SW.state.viewMode = 'harness'; SW.render(); await sleep(150);
+    var shHarness = SW.shareHtml();
+    check('HTML-отчёт (вид «Жгуты»): лист жгута один, без дубля', (shHarness.match(/print-svg h-print/g) || []).length === 1 && shHarness.indexOf('Спецификация') >= 0 && shHarness.indexOf('Чек-лист сборки') >= 0, (shHarness.match(/print-svg h-print/g) || []).length + ' листов-жгутов');
+    SW.state.viewMode = 'schem'; SW.state.sel = {}; SW.render(); await sleep(150);
+    document.querySelectorAll('.view-btn').forEach(function (x) { x.classList.toggle('active', x.dataset.view === 'schem'); });
+    document.body.classList.remove('mode-harness');
+    var shSchem = SW.shareHtml();
+    check('HTML-отчёт (вид «Схема»): добавлен лист текущего вида', shSchem.indexOf('Материалы проводки') >= 0 && (shSchem.match(/print-svg h-print/g) || []).length === 1, '');
+    /* --- MCP delete_revision --- */
+    var rDel = mcpCall('create_revision', { name: 'Для удаления', note: '' });
+    var delId = rDel.data && rDel.data.id;
+    var rDel2 = mcpCall('delete_revision', { id: delId });
+    check('MCP: delete_revision удаляет ревизию', !rDel2.isErr && rDel2.data.ok && !SW.projectRevisions().some(function (r) { return r.id === delId; }), JSON.stringify(rDel2.data));
+    check('MCP: delete_revision с неизвестным id → ошибка', mcpCall('delete_revision', { id: 'nope' }).isErr, '');
+    var toolsNow = SW.mcp.handle({ jsonrpc: '2.0', id: 3, method: 'tools/list' }).result.tools;
+    check('MCP: инструмент delete_revision в tools/list', toolsNow.some(function (t) { return t.name === 'delete_revision'; }), toolsNow.length);
+
+  } catch (e) {
+    fail++; out.push('EXCEPTION ' + (e && e.stack ? e.stack : e));
+  }
+  out.push('RESULT: pass=' + pass + ' fail=' + fail);
+  var pre = document.createElement('pre'); pre.id = 'testOut'; pre.textContent = out.join('\n'); document.body.appendChild(pre);
+  document.title = 'DONE pass=' + pass + ' fail=' + fail;
+})();
