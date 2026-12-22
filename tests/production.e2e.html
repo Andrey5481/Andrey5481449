@@ -239,7 +239,7 @@
     <div class="status-right">
       <span id="statSave" class="save-ind">Автосохранение включено</span>
       <span class="dot-sep"></span>
-      <span id="statVersion" class="ver-chip" title="Версия SportWire Studio">v1.7.0</span>
+      <span id="statVersion" class="ver-chip" title="Версия SportWire Studio">v1.8.0</span>
       <span class="dot-sep"></span>
       <span id="statZoom">100%</span>
     </div>
@@ -590,7 +590,7 @@
     </div>
     <div class="st-foot">
       <button class="btn ghost st-reset" id="stReset" type="button">Сбросить настройки</button>
-      <div class="st-version" id="stVersion">SportWire Studio · версия 1.7.0</div>
+      <div class="st-version" id="stVersion">SportWire Studio · версия 1.8.0</div>
       <div class="st-foot-actions">
         <button class="btn primary" id="stDone" type="button">Готово</button>
       </div>
@@ -1352,6 +1352,33 @@
     if (stResetBtn) { stResetBtn.click(); await sleep(60); stResetBtn.click(); await sleep(200); }
     check('v1.7.0: «Сбросить настройки» возвращает тёмную тему', SW.settings().theme === 'dark' && document.documentElement.getAttribute('data-theme') !== 'light', SW.settings().theme);
     SW.setTheme('dark'); await sleep(100);
+
+    /* ---------- v1.8.0: 3D-превью раскрашены по фото ---------- */
+    var isoColorStat = function (type) {
+      return new Promise(function (resolve) {
+        var img = new Image();
+        img.onload = function () {
+          try {
+            var cv = document.createElement('canvas'); cv.width = 64; cv.height = 45;
+            var ctx = cv.getContext('2d'); ctx.drawImage(img, 0, 0, 64, 45);
+            var d = ctx.getImageData(0, 0, 64, 45).data, sat = 0, n = 0;
+            for (var i = 0; i < d.length; i += 4) {
+              if (d[i + 3] > 200) { n++; if (Math.max(d[i], d[i + 1], d[i + 2]) - Math.min(d[i], d[i + 1], d[i + 2]) > 35) sat++; }
+            }
+            resolve(n ? sat / n : 0);
+          } catch (e) { resolve(-1); }
+        };
+        img.onerror = function () { resolve(-2); };
+        img.src = LIB[type].isoImg;
+      });
+    };
+    var satK250 = await isoColorStat('custom_corsa_2480');
+    var satSS15 = await isoColorStat('custom_corsa_509');
+    var satDL040 = await isoColorStat('custom_corsa_856');
+    check('v1.8.0: 3D-превью K250-6S раскрашено (зелёный корпус по фото)', satK250 > 0.15, satK250);
+    check('v1.8.0: 3D-превью SS15-4S раскрашено (красная вставка + жёлтый уплотнитель)', satSS15 > 0.15, satSS15);
+    check('v1.8.0: серый DL040-20S остаётся серым (белая вставка / серый корпус)', satDL040 >= 0 && satDL040 < 0.08, satDL040);
+    check('v1.8.0: у всех 25 превью цветной isoImg (data:image/png;base64)', (function () { var n = 0; Object.keys(LIB).forEach(function (k) { if (LIB[k].builtinConn && /^data:image\/png;base64,/.test(LIB[k].isoImg || '')) n++; }); return n === 25; })(), '');
   } catch (e) {
     fail++; out.push('EXCEPTION ' + (e && e.stack ? e.stack : e));
   }
