@@ -598,6 +598,14 @@
     check('v1.4.1: встроенный 20-контактный разъём добавляется на схему по id', SW.project.components.length === nTe + 1 && cTe.type === 'custom_corsa_856' && LIB[cTe.type].pins.length === 20 && LIB[cTe.type].builtinConn === true && !LIB[cTe.type].custom, '');
     check('v1.4.1: встроенные разъёмы не попадают в пользовательское хранилище', (localStorage.getItem('sportwire.customTypes.v1') || '').indexOf('custom_corsa_1128') < 0 && (localStorage.getItem('sportwire.customTypes.v1') || '').indexOf('custom_corsa_856') < 0, '');
 
+    /* ---------- v1.5.1: DL040-20S и GT150.35-3S-6 перевёрнуты — контакты, сверху вниз/слева направо ---------- */
+    var dlM = LIB['custom_corsa_856'].aiModel, gtM = LIB['custom_corsa_1128'].aiModel;
+    check('v1.5.1: DL040-20S — контакт 1 в левом верхнем гнезде, 20 — в правом нижнем', dlM.pins[0].nx < 0.3 && dlM.pins[0].ny < 0.35 && dlM.pins[19].nx > 0.7 && dlM.pins[19].ny > 0.75 && dlM.pins.length === 20, JSON.stringify([dlM.pins[0], dlM.pins[19]]));
+    check('v1.5.1: DL040-20S — нумерация по строкам сверху вниз (1–4 в верхнем ряду)', dlM.pins[0].ny === dlM.pins[1].ny && dlM.pins[3].ny === dlM.pins[0].ny && dlM.pins[4].ny > dlM.pins[0].ny && dlM.pins[16].ny > dlM.pins[12].ny && dlM.pins[16].nx < dlM.pins[19].nx, '');
+    check('v1.5.1: GT150.35-3S-6 — контакт 1 сверху по центру, 2 и 3 под ним', Math.abs(gtM.pins[0].nx - 0.5) < 0.01 && gtM.pins[0].ny < 0.32 && gtM.pins[1].ny > 0.38 && gtM.pins[2].ny > 0.38 && gtM.pins[1].ny === gtM.pins[2].ny && gtM.pins[1].nx < gtM.pins[2].nx, JSON.stringify(gtM.pins));
+    check('v1.5.1: GT150.35-3S-6 — верхний контакт 1 по центру (x 236), 2 слева (204), 3 справа (268)', LIB['custom_corsa_1128'].pins.map(function (p) { return p.id + ':' + p.x + ',' + p.y; }).join(' ') === '1:236,87 2:204,108 3:268,108', LIB['custom_corsa_1128'].pins.map(function (p) { return p.id + ':' + p.x + ',' + p.y; }).join(' '));
+    check('v1.5.1: у перевёрнутых разъёмов контуры тоже повёрнуты (pinout path 1 начинается снизу)', dlM.vec.pinout.inner[0].charAt(0) === 'M' && gtM.vec.pinout.inner[0].charAt(0) === 'M', '');
+
   } catch (e) {
     fail++; out.push('EXCEPTION ' + (e && e.stack ? e.stack : e));
   }
