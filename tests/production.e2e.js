@@ -606,6 +606,24 @@
     check('v1.5.1: GT150.35-3S-6 — верхний контакт 1 по центру (x 236), 2 слева (204), 3 справа (268)', LIB['custom_corsa_1128'].pins.map(function (p) { return p.id + ':' + p.x + ',' + p.y; }).join(' ') === '1:236,87 2:204,108 3:268,108', LIB['custom_corsa_1128'].pins.map(function (p) { return p.id + ':' + p.x + ',' + p.y; }).join(' '));
     check('v1.5.1: у перевёрнутых разъёмов контуры тоже повёрнуты (pinout path 1 начинается снизу)', dlM.vec.pinout.inner[0].charAt(0) === 'M' && gtM.vec.pinout.inner[0].charAt(0) === 'M', '');
 
+
+    /* ---------- v1.6.0: в палитре TE / CORSA — 3D-рендеры моделей под углом вместо вида сверху ---------- */
+    var isoCount = 0, isoBad = [];
+    Object.keys(LIB).forEach(function (k) { if (LIB[k].builtinConn && LIB[k].isoImg) { isoCount++; if (!/^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(LIB[k].isoImg)) isoBad.push(k); } });
+    check('v1.6.0: 3D-превью (isoImg) есть у 25 встроенных разъёмов TE / Corsa', isoCount === 25 && isoBad.length === 0, isoCount);
+    check('v1.6.0: у 1813039-1 3D-модели нет — остаётся векторный вид сверху', !LIB['custom_te_1813039_1'].isoImg && LIB['custom_te_1813039_1'].paletteIllo().indexOf('<path') >= 0, '');
+    check('v1.6.0: у DL040-20S и GT150.35-3S-6 плитка теперь image с PNG-рендером, а не пути вида сверху', LIB['custom_corsa_856'].paletteIllo().indexOf('<image href="data:image/png;base64,') === 0 && LIB['custom_corsa_1128'].paletteIllo().indexOf('<image href="data:image/png;base64,') === 0, '');
+    check('v1.6.0: вид сверху (vec.top) и распиновка у разъёмов сохранены', LIB['custom_corsa_856'].aiModel.vec.top.inner.length === 169 && LIB['custom_corsa_1128'].aiModel.vec.top.inner.length === 91 && LIB['custom_corsa_856'].aiModel.vec.pinout.inner.length === 152, '');
+    document.querySelector('.side.left .side-tab[data-tab="lib"]').click(); SW.state.viewMode = 'schem'; SW.render(); await sleep(200);
+    var teHead = document.querySelector('#palette .pal-subcat-head[data-subcat-toggle="conn:TE"]');
+    if (teHead && teHead.getAttribute('aria-expanded') === 'false') { teHead.click(); await sleep(150); }
+    var tePal = document.querySelector('#palette .pal-item[data-type="custom_corsa_856"]');
+    var teImg = tePal && tePal.querySelector('svg.conn-illo image');
+    check('v1.6.0: плитка DL040-20S в группе TE / CORSA показывает 3D-рендер <image>', !!teImg && /^data:image\/png;base64,/.test(teImg.getAttribute('href') || ''), tePal ? tePal.innerHTML.slice(0, 120) : 'no palette item');
+    var tePal1128 = document.querySelector('#palette .pal-item[data-type="custom_corsa_1128"]');
+    check('v1.6.0: плитка GT150.35-3S-6 тоже показывает 3D-рендер', !!tePal1128 && !!tePal1128.querySelector('svg.conn-illo image'), '');
+    var tePal1813 = document.querySelector('#palette .pal-item[data-type="custom_te_1813039_1"]');
+    check('v1.6.0: у 1813039-1 (нет 3D-модели) плитка осталась векторной (виден path)', !!tePal1813 && !!tePal1813.querySelector('svg.conn-illo path') && !tePal1813.querySelector('svg.conn-illo image'), '');
   } catch (e) {
     fail++; out.push('EXCEPTION ' + (e && e.stack ? e.stack : e));
   }

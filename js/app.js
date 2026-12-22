@@ -5,7 +5,7 @@
 
   /* Версия приложения. Должна совпадать с тегом релиза на GitHub (vX.Y.Z).
      Это единственный источник версии: build.ps1 и заголовок окна читают её отсюда. */
-  var APP_VERSION = '1.5.1';
+  var APP_VERSION = '1.6.0';
 
   var SVGNS = 'http://www.w3.org/2000/svg';
   var KEY = 'sportwire.autosave.v1';
@@ -1786,6 +1786,13 @@ function wireBends(w) {
       };
       def.paletteIllo = function () {
         return '<image x="6" y="6" width="108" height="72" href="' + m.topImg + '" preserveAspectRatio="xMidYMid meet"/>';
+      };
+    }
+    /* v1.6.0: в плитке палитры TE / CORSA — 3D-рендер модели под углом вместо вида сверху */
+    if (rec.isoImg) {
+      def.isoImg = rec.isoImg;
+      def.paletteIllo = function () {
+        return '<image href="' + rec.isoImg + '" x="0" y="0" width="120" height="84" preserveAspectRatio="xMidYMid meet"/>';
       };
     }
     return def;
