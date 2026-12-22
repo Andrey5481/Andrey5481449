@@ -5,7 +5,7 @@
 
   /* Версия приложения. Должна совпадать с тегом релиза на GitHub (vX.Y.Z).
      Это единственный источник версии: build.ps1 и заголовок окна читают её отсюда. */
-  var APP_VERSION = '1.6.1';
+  var APP_VERSION = '1.7.0';
 
   var SVGNS = 'http://www.w3.org/2000/svg';
   var KEY = 'sportwire.autosave.v1';
@@ -143,7 +143,7 @@
 
   /* ===================== настройки приложения ===================== */
   var SETTINGS_KEY = 'sportwire.settings.v1';
-  var DEFAULT_SETTINGS = { showGrid: true, showWirePaths: false, principalColoredWires: true, autosave: true, wireGauge: 1.5, wireColor: 'красный', wireStripe: '' };
+  var DEFAULT_SETTINGS = { showGrid: true, showWirePaths: false, principalColoredWires: true, autosave: true, theme: 'dark', wireGauge: 1.5, wireColor: 'красный', wireStripe: '' };
   function loadAppSettings() {
     var raw = null;
     try { raw = JSON.parse(localStorage.getItem(SETTINGS_KEY) || 'null'); } catch (e) { raw = null; }
@@ -153,6 +153,7 @@
       showWirePaths: o.showWirePaths === true,
       principalColoredWires: o.principalColoredWires !== false,
       autosave: o.autosave !== false,
+      theme: o.theme === 'light' ? 'light' : 'dark',
       wireGauge: DEFAULT_SETTINGS.wireGauge,
       wireColor: DEFAULT_SETTINGS.wireColor,
       wireStripe: ''
@@ -174,7 +175,21 @@
     if (state.wireGauge != null) appSettings.wireGauge = state.wireGauge;
     try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(appSettings)); } catch (e) { }
   }
+  function applyTheme() {
+    var light = appSettings && appSettings.theme === 'light';
+    if (light) document.documentElement.setAttribute('data-theme', 'light');
+    else document.documentElement.removeAttribute('data-theme');
+    var bt = document.getElementById('btnTheme');
+    if (bt) bt.title = light ? 'Включить тёмную тему' : 'Включить светлую тему';
+  }
+  function setTheme(theme) {
+    appSettings.theme = theme === 'light' ? 'light' : 'dark';
+    try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(appSettings)); } catch (e) { }
+    applyTheme();
+    if (typeof syncSettingsModal === 'function') syncSettingsModal();
+  }
   function applySettingsToRuntime() {
+    applyTheme();
     state.showWirePaths = !!appSettings.showWirePaths;
     state.principalColoredWires = appSettings.principalColoredWires !== false;
     state.wireGauge = appSettings.wireGauge;
@@ -14771,6 +14786,7 @@ function renderInspector() {
     if ((el = document.getElementById('stShowWirePaths'))) el.checked = !!state.showWirePaths;
     if ((el = document.getElementById('stPrincipalColorWires'))) el.checked = appSettings.principalColoredWires !== false;
     if ((el = document.getElementById('stAutosave'))) el.checked = appSettings.autosave !== false;
+    if ((el = document.getElementById('stTheme'))) el.value = appSettings.theme === 'light' ? 'light' : 'dark';
     var b = baseNameOf(state.wireColor) || appSettings.wireColor;
     var s = state.wireColor2 ? (baseNameOf(state.wireColor2) || '') : '';
     if ((el = document.getElementById('stWireGauge'))) el.value = String(state.wireGauge);
@@ -14798,6 +14814,7 @@ function renderInspector() {
     appSettings.showWirePaths = DEFAULT_SETTINGS.showWirePaths;
     appSettings.principalColoredWires = DEFAULT_SETTINGS.principalColoredWires;
     appSettings.autosave = DEFAULT_SETTINGS.autosave;
+    appSettings.theme = DEFAULT_SETTINGS.theme;
     appSettings.wireGauge = DEFAULT_SETTINGS.wireGauge;
     appSettings.wireColor = DEFAULT_SETTINGS.wireColor;
     appSettings.wireStripe = '';
@@ -14812,6 +14829,10 @@ function renderInspector() {
     if (!dlg) return;
     var btn = document.getElementById('btnSettings');
     if (btn) btn.addEventListener('click', openSettingsModal);
+    var thb = document.getElementById('btnTheme');
+    if (thb) thb.addEventListener('click', function () { setTheme(appSettings.theme === 'light' ? 'dark' : 'light'); });
+    var ths = document.getElementById('stTheme');
+    if (ths) ths.addEventListener('change', function () { setTheme(ths.value); });
     function persist() { try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(appSettings)); } catch (e) { } }
     dlg.addEventListener('click', function (e) {
       if (e.target === dlg || (e.target.closest && e.target.closest('#stClose,#stDone'))) closeSettingsModal();
@@ -18082,6 +18103,7 @@ var cmh = e.target.closest ? e.target.closest('[data-cm-h]') : null;
     harness: harnessStats,
     account: function () { return currentAccount; },
     settings: function () { return appSettings; },
+    setTheme: setTheme,
     /* производственный пакет (для тестов и внешних инструментов) */
     bom: buildBom,
     cutList: buildCutList,

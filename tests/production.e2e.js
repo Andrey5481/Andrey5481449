@@ -624,6 +624,27 @@
     check('v1.6.0: плитка GT150.35-3S-6 тоже показывает 3D-рендер', !!tePal1128 && !!tePal1128.querySelector('svg.conn-illo image'), '');
     var tePal1813 = document.querySelector('#palette .pal-item[data-type="custom_te_1813039_1"]');
     check('v1.6.0: у 1813039-1 (нет 3D-модели) плитка осталась векторной (виден path)', !!tePal1813 && !!tePal1813.querySelector('svg.conn-illo path') && !tePal1813.querySelector('svg.conn-illo image'), '');
+
+    /* ---------- v1.7.0: переключение светлой / тёмной темы ---------- */
+    check('v1.7.0: по умолчанию тема тёмная', document.documentElement.getAttribute('data-theme') !== 'light' && SW.settings().theme !== 'light', String(document.documentElement.getAttribute('data-theme')));
+    var themeBtn = document.getElementById('btnTheme');
+    check('v1.7.0: кнопка переключения темы есть в верхней панели', !!themeBtn, '');
+    themeBtn.click(); await sleep(150);
+    check('v1.7.0: клик по кнопке включает светлую тему (data-theme="light")', document.documentElement.getAttribute('data-theme') === 'light' && SW.settings().theme === 'light', String(document.documentElement.getAttribute('data-theme')));
+    var themeSaved = {}; try { themeSaved = JSON.parse(localStorage.getItem('sportwire.settings.v1') || '{}'); } catch (e) {}
+    check('v1.7.0: выбор темы сохраняется в localStorage', themeSaved.theme === 'light', String(themeSaved.theme));
+    var bodyFilter = getComputedStyle(document.body).filter || '';
+    check('v1.7.0: в светлой теме к body применяется инверсный фильтр палитры', bodyFilter.indexOf('invert') >= 0, bodyFilter);
+    var stThemeSel = document.getElementById('stTheme');
+    check('v1.7.0: в настройках есть выбор темы, синхронизированный с текущей (Светлая)', !!stThemeSel && stThemeSel.value === 'light', stThemeSel ? stThemeSel.value : 'no select');
+    if (stThemeSel) { stThemeSel.value = 'dark'; stThemeSel.dispatchEvent(new Event('change', { bubbles: true })); await sleep(150); }
+    check('v1.7.0: выбор «Тёмная» в настройках возвращает тёмную тему', document.documentElement.getAttribute('data-theme') !== 'light' && SW.settings().theme === 'dark' && (getComputedStyle(document.body).filter || 'none') === 'none', getComputedStyle(document.body).filter);
+    SW.setTheme('light'); await sleep(150);
+    check('v1.7.0: SW.setTheme("light") включает светлую тему', document.documentElement.getAttribute('data-theme') === 'light' && SW.settings().theme === 'light', '');
+    var stResetBtn = document.getElementById('stReset');
+    if (stResetBtn) { stResetBtn.click(); await sleep(60); stResetBtn.click(); await sleep(200); }
+    check('v1.7.0: «Сбросить настройки» возвращает тёмную тему', SW.settings().theme === 'dark' && document.documentElement.getAttribute('data-theme') !== 'light', SW.settings().theme);
+    SW.setTheme('dark'); await sleep(100);
   } catch (e) {
     fail++; out.push('EXCEPTION ' + (e && e.stack ? e.stack : e));
   }
