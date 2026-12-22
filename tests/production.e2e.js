@@ -581,6 +581,23 @@
     check('v1.4: в свойствах устройства показаны фракция и кнопка переименования', document.querySelector('#inspector').textContent.indexOf('Фракция') >= 0 && document.querySelector('#inspector').textContent.indexOf('Мотор') >= 0 && !!document.querySelector('#inspector [data-act="rename"]'), '');
     check('v1.4: своё устройство сохранено в localStorage', (localStorage.getItem('sportwire.customDevices.v1') || '').indexOf('Датчик коленвала') >= 0 && (localStorage.getItem('sportwire.customDevices.v1') || '').indexOf('Мотор') >= 0, '');
 
+
+    /* ---------- v1.4.1: разъёмы TE / Corsa встроены в приложение (не пользовательские) ---------- */
+    var catAll = SW.catalog();
+    var teBuilt = catAll.filter(function (e) { return e.series === 'TE / Corsa'; });
+    check('v1.4.1: в каталоге 26 встроенных разъёмов TE / Corsa', teBuilt.length === 26 && teBuilt.every(function (e) { return e.custom === false; }), teBuilt.length);
+    check('v1.4.1: GT150.35-3S-6 и DL040-20S есть в каталоге как встроенные', catAll.some(function (e) { return e.id === 'custom_corsa_1128' && e.name === 'GT150.35-3S-6' && e.pins === 3 && e.custom === false; }) && catAll.some(function (e) { return e.id === 'custom_corsa_856' && e.name === 'DL040-20S' && e.pins === 20 && e.custom === false; }), '');
+    document.querySelector('.side.left .side-tab[data-tab="lib"]').click(); SW.state.viewMode = 'schem'; SW.render(); await sleep(150);
+    var teGroupHead = document.querySelector('#palette .pal-subcat-head[data-subcat-toggle="conn:TE"]');
+    check('v1.4.1: в палитре есть группа «TE / CORSA» (26)', !!teGroupHead && teGroupHead.textContent.indexOf('TE / CORSA') >= 0 && teGroupHead.querySelector('.pal-subcat-count').textContent === '26', teGroupHead ? teGroupHead.textContent : '');
+    var tePalItem = document.querySelector('#palette .pal-item[data-type="custom_corsa_1128"]');
+    check('v1.4.1: встроенный разъём в палитре без кнопок ✎ и × (не пользовательский)', !!tePalItem && !tePalItem.querySelector('.pal-edit') && !tePalItem.querySelector('.pal-del'), '');
+    var nTe = SW.project.components.length;
+    SW.addComponent('custom_corsa_856', 900, 700); SW.render(); await sleep(120);
+    var cTe = SW.project.components[SW.project.components.length - 1];
+    check('v1.4.1: встроенный 20-контактный разъём добавляется на схему по id', SW.project.components.length === nTe + 1 && cTe.type === 'custom_corsa_856' && LIB[cTe.type].pins.length === 20 && LIB[cTe.type].builtinConn === true && !LIB[cTe.type].custom, '');
+    check('v1.4.1: встроенные разъёмы не попадают в пользовательское хранилище', (localStorage.getItem('sportwire.customTypes.v1') || '').indexOf('custom_corsa_1128') < 0 && (localStorage.getItem('sportwire.customTypes.v1') || '').indexOf('custom_corsa_856') < 0, '');
+
   } catch (e) {
     fail++; out.push('EXCEPTION ' + (e && e.stack ? e.stack : e));
   }

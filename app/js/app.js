@@ -5,7 +5,7 @@
 
   /* Версия приложения. Должна совпадать с тегом релиза на GitHub (vX.Y.Z).
      Это единственный источник версии: build.ps1 и заголовок окна читают её отсюда. */
-  var APP_VERSION = '1.4.0';
+  var APP_VERSION = '1.4.1';
 
   var SVGNS = 'http://www.w3.org/2000/svg';
   var KEY = 'sportwire.autosave.v1';
@@ -1737,7 +1737,7 @@ function wireBends(w) {
     var def = {
       id: rec.id, name: rec.name, short: rec.name, cat: rec.cat || (isS ? 'Соединитель' : 'Управление'), prefix: rec.prefix || 'X',
       w: isS ? 300 : 430, h: 790, previewW: 472, previewH: 238, panel: true, face: true, table: true, tableW: 196,
-      custom: true, aiTemplate: rec.aiTemplate, coding: coding, baseTemplate: rec.baseTemplate || null, pins: pins,
+      custom: rec.custom !== false, aiTemplate: rec.aiTemplate, coding: coding, baseTemplate: rec.baseTemplate || null, pins: pins,
       photo: rec.photo || null, view: rec.view || 'front', sym: function () { return ''; },
       pinDefaults: pins.reduce(function (o, p) { if (p.name) o[p.id] = p.name; return o; }, {})
     };
@@ -1766,7 +1766,7 @@ function wireBends(w) {
     var def = {
       id: rec.id, name: rec.name, short: rec.name, cat: rec.cat || 'Пользовательские', prefix: rec.prefix || 'X',
       w: 340, h: 790, previewW: 472, previewH: 238, panel: true, face: true, table: true, tableW: 196,
-      custom: true, aiTemplate: 'model', aiModel: m, pins: pins, photo: rec.photo || null, view: rec.view || 'front',
+      custom: rec.custom !== false, aiTemplate: 'model', aiModel: m, pins: pins, photo: rec.photo || null, view: rec.view || 'front',
       viewSide: rec.flip ? 'front' : 'back',
       sym: function () { return ''; },
       pinDefaults: pins.reduce(function (o, p) { if (p.name) o[p.id] = p.name; return o; }, {})
@@ -1842,6 +1842,23 @@ function wireBends(w) {
     LIB[rec.id] = def;
     PREFIX[rec.id] = def.prefix;
     return def;
+  }
+  /* Встроенные разъёмы TE / Corsa (и «Дополнительный PDM») — часть приложения, не пользовательские.
+     Данные лежат в lib.js (BUILTIN_CONNECTOR_RECORDS); id те же, что были у «своих» — проекты открываются как раньше. */
+  function registerBuiltinConnectors() {
+    var recs = (typeof BUILTIN_CONNECTOR_RECORDS !== 'undefined' && BUILTIN_CONNECTOR_RECORDS) || [];
+    recs.forEach(function (rec) {
+      if (!rec || !rec.id || LIB[rec.id]) return;
+      try {
+        var d = defineCustomType(Object.assign({}, rec, { custom: false }));
+        if (!d) return;
+        d.custom = false;
+        d.builtinConn = true;
+        d.inPalette = true;
+        if (rec.gaugeMin != null && isFinite(rec.gaugeMin)) d.gaugeMin = rec.gaugeMin;
+        if (rec.gaugeMax != null && isFinite(rec.gaugeMax)) d.gaugeMax = rec.gaugeMax;
+      } catch (e) { }
+    });
   }
   function loadCustomTypes() {
     var applyStore = function (raw) {
@@ -10344,18 +10361,19 @@ if (startBendDraft(w, wpt)) renderAll();
           { key: 'conn:DT', series: 'DT', title: 'DT', color: '#d7dde5' },
           { key: 'conn:DTM', series: 'DTM', title: 'DTM', color: '#8fe08f' },
           { key: 'conn:DTP', series: 'DTP', title: 'DTP', color: '#ffb454' },
-          { key: 'conn:SS34', ss34: true, title: 'TE SUPERSEAL 1.0', color: '#ff9a4d' }
+          { key: 'conn:SS34', ss34: true, title: 'TE SUPERSEAL 1.0', color: '#ff9a4d' },
+          { key: 'conn:TE', builtinConn: true, title: 'TE / CORSA', color: '#7cc4ff' }
         ];
         groups.forEach(function (g) {
           var list = all.filter(function (id) {
             var d = LIB[id];
-            return (g.ss34 ? !!d.ss34 : d.series === g.series) && matchItem(id);
+            return (g.ss34 ? !!d.ss34 : (g.builtinConn ? !!d.builtinConn : d.series === g.series)) && matchItem(id);
           });
           if (!list.length) return;
           total += list.length;
           sub += paletteSubgroupHtml(g.key, g.title, g.color, list, q);
         });
-        var extras = all.filter(function (id) { return !LIB[id].series && !LIB[id].ss34 && matchItem(id); });
+        var extras = all.filter(function (id) { return !LIB[id].series && !LIB[id].ss34 && !LIB[id].builtinConn && matchItem(id); });
         if (extras.length) {
           total += extras.length;
           sub += paletteSubgroupHtml('conn:OTHER', 'Свои соединители', '#ff9a4d', extras, q);
@@ -13926,7 +13944,7 @@ function renderInspector() {
       var d = LIB[id];
       if (!d || String(d.cat) !== 'Соединитель') return;
       arr.push({
-        id: id, name: d.name || id, series: d.series || (d.ss34 ? 'SUPERSEAL' : (d.custom ? 'Свои' : 'Прочие')),
+        id: id, name: d.name || id, series: d.series || (d.ss34 ? 'SUPERSEAL' : (d.builtinConn ? 'TE / Corsa' : (d.custom ? 'Свои' : 'Прочие'))),
         pins: d.pins ? d.pins.length : 0,
         gaugeMin: d.gaugeMin != null ? d.gaugeMin : null, gaugeMax: d.gaugeMax != null ? d.gaugeMax : null,
         custom: !!d.custom, used: project.components.filter(function (c) { return c.type === id; }).length
@@ -18110,6 +18128,7 @@ var cmh = e.target.closest ? e.target.closest('[data-cm-h]') : null;
   function init() {
     hostProject = null;
     bindInspectorEvents();
+    registerBuiltinConnectors();
     loadCustomTypes();
     loadCustomDevices();
     loadAccountSession();
