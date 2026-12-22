@@ -5,7 +5,7 @@
 
   /* Версия приложения. Должна совпадать с тегом релиза на GitHub (vX.Y.Z).
      Это единственный источник версии: build.ps1 и заголовок окна читают её отсюда. */
-  var APP_VERSION = '1.3.0';
+  var APP_VERSION = '1.4.0';
 
   var SVGNS = 'http://www.w3.org/2000/svg';
   var KEY = 'sportwire.autosave.v1';
@@ -1665,6 +1665,8 @@ function wireBends(w) {
     return t.length > n ? t.slice(0, n - 1) + '…' : t;
   }
   var CUSTOM_KEY = 'sportwire.customTypes.v1';
+  var CUSTOM_DEVICES_KEY = 'sportwire.customDevices.v1';
+  var customDevices = [];
   function customIcon() {
     return R(5, 3, 30, 28, 's-box', 3) + C(13, 10, 1.8, 's-fill') + C(27, 10, 1.8, 's-fill') + C(13, 17, 1.8, 's-fill') + C(27, 17, 1.8, 's-fill') + C(13, 24, 1.8, 's-fill') + C(27, 24, 1.8, 's-fill') + L(0, 10, 5, 10) + L(35, 10, 40, 10);
   }
@@ -5317,6 +5319,50 @@ function wireBends(w) {
       else if (ev.key === 'Escape') { ev.preventDefault(); finish(false); }
     });
     setTimeout(function () { inRef.focus(); inRef.select(); }, 40);
+  }
+  /* Переименование своего компонента в библиотеке (название типа, видно в палитре и на схеме) */
+  function openTypeRenameDialog(id) {
+    var def = LIB[id];
+    if (!def || !def.custom) return;
+    var oldOv = document.querySelector('.sw-rename-overlay'); if (oldOv) oldOv.remove();
+    var ov = document.createElement('div');
+    ov.className = 'sw-rename-overlay';
+    ov.innerHTML = '<div class="sw-rename-card" role="dialog" aria-modal="true">' +
+      '<div class="sw-rename-title">Переименовать компонент</div>' +
+      '<div class="sw-rename-label">Название компонента в библиотеке</div>' +
+      '<input class="input sw-rn-tname" type="text" maxlength="80" value="' + esc(def.name || '') + '" placeholder="Например, DT 2P или 1813039-1" spellcheck="false">' +
+      '<div class="sw-rename-actions"><button class="btn ghost" type="button" data-rn="cancel">Отмена</button><button class="btn primary" type="button" data-rn="ok">Сохранить</button></div>' +
+      '</div>';
+    document.body.appendChild(ov);
+    var inName = ov.querySelector('.sw-rn-tname');
+    var finished = false;
+    function finish(ok) {
+      if (finished) return; finished = true;
+      if (ok) {
+        var nn = String(inName.value || '').trim();
+        if (nn && nn !== String(def.name || '')) {
+          var oldName = def.name;
+          pushHistory();
+          def.name = nn; def.short = nn;
+          (project.components || []).forEach(function (c) {
+            if (c.type === id && (!c.name || c.name === oldName)) c.name = nn;
+          });
+          projectDirty = true;
+          saveCustomTypes(); renderPalette(); renderAll(); renderStatus(); scheduleAutosave();
+          toast('Компонент переименован: «' + nn + '»', 'ok');
+        }
+      }
+      if (ov.parentNode) ov.parentNode.removeChild(ov);
+    }
+    ov.addEventListener('mousedown', function (ev) { if (ev.target === ov) finish(false); });
+    ov.querySelector('[data-rn="cancel"]').addEventListener('click', function () { finish(false); });
+    ov.querySelector('[data-rn="ok"]').addEventListener('click', function () { finish(true); });
+    ov.addEventListener('keydown', function (ev) {
+      ev.stopPropagation();
+      if (ev.key === 'Enter') { ev.preventDefault(); finish(true); }
+      else if (ev.key === 'Escape') { ev.preventDefault(); finish(false); }
+    });
+    setTimeout(function () { inName.focus(); inName.select(); }, 40);
   }
   function deleteHarnessComponent(c) {
     if (!c) return;
@@ -10112,6 +10158,116 @@ if (startBendDraft(w, wpt)) renderAll();
       '<rect x="145" y="132.5" width="12" height="3.5" rx="1.7" fill="#263544" stroke="#5e7286" stroke-width=".7"/>' +
       '</svg>';
   }
+  /* ===== свои устройства: название, фракция, фото, разъём из компонентов ===== */
+  function deviceConnectorIds() {
+    return Object.keys(LIB).filter(function (id) {
+      var d = LIB[id];
+      return !!(d && d.cat === 'Соединитель' && d.pins && d.pins.length);
+    });
+  }
+  function loadCustomDevices() {
+    var apply = function (raw) {
+      if (!raw) return;
+      try {
+        JSON.parse(raw).forEach(function (d) {
+          if (d && d.id && d.name && !customDevices.some(function (x) { return x.id === d.id; })) customDevices.push(d);
+        });
+      } catch (e) { }
+    };
+    try { apply(localStorage.getItem(CUSTOM_DEVICES_KEY)); } catch (e) { }
+    try {
+      if (typeof HOST !== 'undefined' && HOST.available) {
+        HOST.call('storeLoad', { name: 'custom-devices.json' }).then(function (txt) {
+          if (txt) {
+            apply(txt);
+            var actDev = document.querySelector('.side-tab.active[data-tab="devices"]');
+            if (actDev) { try { renderDevices(); } catch (e) { } }
+          }
+        }).catch(function () { });
+      }
+    } catch (e) { }
+  }
+  function saveCustomDevices() {
+    var raw = '';
+    try { raw = JSON.stringify(customDevices); localStorage.setItem(CUSTOM_DEVICES_KEY, raw); } catch (e) { }
+    try {
+      if (raw && typeof HOST !== 'undefined' && HOST.available) {
+        HOST.call('storeSave', { name: 'custom-devices.json', content: raw }).catch(function () { });
+      }
+    } catch (e) { }
+  }
+  var devModalPhoto = null;
+  function openDeviceModal(editId) {
+    var d = document.getElementById('devModal'); if (!d) return;
+    var ed = editId ? customDevices.filter(function (x) { return x.id === editId; })[0] : null;
+    var ids = deviceConnectorIds();
+    if (!ids.length) { toast('Сначала создайте разъём в «Компонентах»', 'err'); return; }
+    var ttl = document.getElementById('devModalTitle'); if (ttl) ttl.textContent = ed ? 'Изменить устройство' : 'Создать устройство';
+    var nm = document.getElementById('devName'); if (nm) nm.value = ed ? ed.name : '';
+    var fr = document.getElementById('devFraction'); if (fr) fr.value = ed ? (ed.fraction || '') : '';
+    var sel = document.getElementById('devConnector');
+    if (sel) {
+      sel.innerHTML = ids.map(function (id) {
+        var def = LIB[id];
+        return '<option value="' + esc(id) + '">' + esc(def.name) + ' · ' + def.pins.length + ' конт.</option>';
+      }).join('');
+      if (ed && LIB[ed.connector]) sel.value = ed.connector;
+    }
+    var dl = document.getElementById('devFractionList');
+    if (dl) {
+      var frs = {};
+      customDevices.forEach(function (x) { if (x.fraction) frs[x.fraction] = 1; });
+      dl.innerHTML = Object.keys(frs).map(function (f) { return '<option value="' + esc(f) + '"></option>'; }).join('');
+    }
+    devModalPhoto = ed && ed.photo ? ed.photo : null;
+    var pp = document.getElementById('devPhotoPrev');
+    if (pp) { pp.src = devModalPhoto || ''; pp.hidden = !devModalPhoto; }
+    var pc = document.getElementById('devPhotoClear'); if (pc) pc.hidden = !devModalPhoto;
+    var sv = document.getElementById('devSave'); if (sv) sv.textContent = ed ? 'Сохранить' : 'Создать';
+    d._editId = editId || null;
+    d.hidden = false;
+    setTimeout(function () { if (nm) nm.focus(); }, 40);
+  }
+  function closeDeviceModal() {
+    var d = document.getElementById('devModal'); if (d) d.hidden = true;
+    devModalPhoto = null;
+  }
+  function saveDeviceFromModal() {
+    var d = document.getElementById('devModal');
+    var editId = d && d._editId;
+    var name = String((document.getElementById('devName') || {}).value || '').trim();
+    var fraction = String((document.getElementById('devFraction') || {}).value || '').trim();
+    var sel = document.getElementById('devConnector');
+    var conn = sel ? sel.value : '';
+    if (!name) { toast('Укажите название устройства', 'err'); return; }
+    if (!conn || !LIB[conn]) { toast('Выберите разъём из компонентов', 'err'); return; }
+    var rec = editId ? customDevices.filter(function (x) { return x.id === editId; })[0] : null;
+    if (!rec) { rec = { id: 'dev_' + Date.now().toString(36) + Math.floor(Math.random() * 900 + 100) }; customDevices.push(rec); }
+    rec.name = name; rec.fraction = fraction; rec.connector = conn; rec.photo = devModalPhoto || null;
+    rec.updated = new Date().toISOString();
+    saveCustomDevices(); closeDeviceModal();
+    renderDevices();
+    toast(editId ? 'Устройство сохранено' : ('Устройство «' + name + '» создано'), 'ok');
+  }
+  function addCustomDevice(devId, x, y) {
+    var dev = customDevices.filter(function (d) { return d.id === devId; })[0];
+    if (!dev) return;
+    if (!LIB[dev.connector]) { toast('Разъём устройства не найден в компонентах', 'err'); return; }
+    if (state.viewMode === '3d') { addComponent3D(dev.connector); return; }
+    if (x == null || y == null) {
+      var rect = boardEl.getBoundingClientRect();
+      var wc = toWorld(rect.width / 2, rect.height / 2);
+      x = wc.x; y = wc.y;
+    }
+    var c = addComponent(dev.connector, x, y);
+    if (!c) return;
+    c.name = dev.name;
+    if (dev.photo) { c.photo = dev.photo; c.showPhoto = true; }
+    if (dev.fraction) c.faction = dev.fraction;
+    projectDirty = true;
+    renderAll(); scheduleAutosave();
+    toast('Устройство «' + dev.name + '» добавлено на схему', 'ok');
+  }
   function deviceCardHtml(type, title, sub) {
     var illo = type === 'pdm30' ? pdm30DeviceSvg() : type === 'fury' ? furyDeviceSvg() : paletteSVG(type);
     return '<div class="pal-item dev-item" draggable="true" data-type="' + type + '" title="Клик — добавить на канву, перетащить — на канву">' +
@@ -10120,17 +10276,36 @@ if (startBendDraft(w, wpt)) renderAll();
   }
   function renderDevices() {
     var el = $('#palette');
-    var html = '<div class="cat"><div class="cat-title">Устройства</div><div class="pal-grid dev-grid">';
+    var html = '<div class="pal-actions"><button class="btn ghost" id="btnNewDevice" title="Создать своё устройство: фото, фракция, название и разъём из компонентов">+ Создать устройство</button></div>';
+    html += '<div class="cat"><div class="cat-title">Устройства</div><div class="pal-grid dev-grid">';
     html += deviceCardHtml('pdm30', 'PDM30', 'Блок распределения питания · 30 выходов · 68 конт.');
     html += deviceCardHtml('fury', 'G4X Fury', 'ЭБУ управления двигателем · 68 конт.');
     html += '</div></div>';
+    if (customDevices.length) {
+      html += '<div class="cat"><div class="cat-title">Свои устройства</div><div class="pal-grid dev-grid">';
+      customDevices.forEach(function (d) {
+        var def = LIB[d.connector];
+        var cname = def ? def.name : d.connector;
+        var cnt = def ? def.pins.length : 0;
+        var sub = (d.fraction ? ('Фракция: ' + d.fraction + ' · ') : '') + cname + ' · ' + cnt + ' конт.';
+        var illo = d.photo ? '<img class="dev-photo" src="' + esc(d.photo) + '" alt="">' : paletteSVG(d.connector);
+        html += '<div class="pal-item dev-item dev-custom" draggable="true" data-device="' + esc(d.id) + '" data-type="' + esc(d.connector) + '" title="Клик — добавить устройство на схему (разъём: ' + esc(cname) + '), перетащить — на канву">' +
+          '<div class="dev-illo-wrap">' + illo + '</div>' +
+          '<div class="dev-meta"><div class="dev-name">' + esc(d.name) + '</div><div class="dev-sub">' + esc(sub) + '</div></div>' +
+          '<button class="pal-edit" type="button" data-edit-device="' + esc(d.id) + '" title="Изменить устройство">✎</button>' +
+          '<button class="pal-del" type="button" data-del-device="' + esc(d.id) + '" title="Удалить устройство">×</button>' +
+          '</div>';
+      });
+      html += '</div></div>';
+    }
     el.innerHTML = html;
   }
   function paletteItemHtml(id) {
     var d = LIB[id];
     var del = d.custom ? '<button class="pal-del" data-del-type="' + id + '" title="Удалить свой компонент">×</button>' : '';
+    var ren = d.custom ? '<button class="pal-edit" type="button" data-rename-type="' + id + '" title="Переименовать компонент">✎</button>' : '';
     return '<div class="pal-item" draggable="true" data-type="' + id + '" title="Клик — добавить, перетащить — на канву">' +
-      paletteSVG(id) + del + '<div class="pal-name">' + esc(d.name) + '</div></div>';
+      paletteSVG(id) + ren + del + '<div class="pal-name">' + esc(d.name) + '</div></div>';
   }
   function paletteSubgroupHtml(key, title, color, list, q) {
     var collapsed = !q && !!paletteCollapsed[key];
@@ -10281,6 +10456,26 @@ if (startBendDraft(w, wpt)) renderAll();
   paletteEl.addEventListener('click', function (e) {
     if (e.target.closest('#btnNewType')) { openTypeModal(); return; }
     if (e.target.closest('#btnCatalog')) { openCatalogModal(); return; }
+    if (e.target.closest('#btnNewDevice')) { openDeviceModal(); return; }
+    var editDevBtn = e.target.closest('[data-edit-device]');
+    if (editDevBtn) { openDeviceModal(editDevBtn.getAttribute('data-edit-device')); return; }
+    var delDevBtn = e.target.closest('[data-del-device]');
+    if (delDevBtn) {
+      var ddId = delDevBtn.getAttribute('data-del-device');
+      if (!delDevBtn.dataset.armed) {
+        delDevBtn.dataset.armed = '1'; delDevBtn.textContent = '!'; delDevBtn.title = 'Нажмите ещё раз, чтобы удалить устройство';
+        setTimeout(function () { if (delDevBtn.isConnected) { delete delDevBtn.dataset.armed; delDevBtn.textContent = '×'; delDevBtn.title = 'Удалить устройство'; } }, 2600);
+        return;
+      }
+      customDevices = customDevices.filter(function (d) { return d.id !== ddId; });
+      saveCustomDevices(); renderDevices();
+      toast('Устройство удалено', 'ok');
+      return;
+    }
+    var devCard = e.target.closest('[data-device]');
+    if (devCard) { addCustomDevice(devCard.getAttribute('data-device')); return; }
+    var editTypeBtn = e.target.closest('[data-rename-type]');
+    if (editTypeBtn) { openTypeRenameDialog(editTypeBtn.getAttribute('data-rename-type')); return; }
     var subToggle = e.target.closest('[data-subcat-toggle]');
     if (subToggle) {
       var skey = subToggle.getAttribute('data-subcat-toggle');
@@ -10344,6 +10539,19 @@ if (startBendDraft(w, wpt)) renderAll();
   paletteEl.addEventListener('dragstart', function (e) {
     var item = e.target.closest('.pal-item');
     if (!item) { e.preventDefault(); return; }
+    var devIdStart = item.getAttribute('data-device');
+    if (devIdStart) {
+      var dv0 = customDevices.filter(function (d) { return d.id === devIdStart; })[0];
+      if (!dv0 || !LIB[dv0.connector]) { e.preventDefault(); return; }
+      state.palDragDev = devIdStart; state.palDrag = null;
+      ghost.innerHTML = dv0.photo ? '<img src="' + dv0.photo + '" style="max-width:90px;max-height:70px">' : paletteSVG(dv0.connector);
+      ghost.hidden = false;
+      e.dataTransfer.setData('text/plain', dv0.connector);
+      e.dataTransfer.effectAllowed = 'copy';
+      ghost.style.left = '0px'; ghost.style.top = '0px';
+      return;
+    }
+    state.palDragDev = null;
     state.palDrag = item.dataset.type;
     ghost.innerHTML = paletteSVG(state.palDrag);
     ghost.hidden = false;
@@ -10352,7 +10560,7 @@ if (startBendDraft(w, wpt)) renderAll();
     e.dataTransfer.effectAllowed = 'copy';
     ghost.style.left = '0px'; ghost.style.top = '0px';
   });
-  paletteEl.addEventListener('dragend', function () { state.palDrag = null; ghost.hidden = true; });
+  paletteEl.addEventListener('dragend', function () { state.palDrag = null; state.palDragDev = null; ghost.hidden = true; });
   document.addEventListener('dragover', function (e) {
     if (state.palDrag || state.ptDrag) { e.preventDefault(); ghost.style.left = e.clientX + 'px'; ghost.style.top = e.clientY + 'px'; }
   });
@@ -10375,6 +10583,11 @@ if (startBendDraft(w, wpt)) renderAll();
     if (state.viewMode === '3d') { addComponent3D(state.palDrag); state.palDrag = null; ghost.hidden = true; return; }
     var rect = boardEl.getBoundingClientRect();
     var w = toWorld(e.clientX - rect.left, e.clientY - rect.top);
+    if (state.palDragDev) {
+      var dropDevId = state.palDragDev; state.palDragDev = null; state.palDrag = null; ghost.hidden = true;
+      addCustomDevice(dropDevId, w.x, w.y);
+      return;
+    }
     addComponent(state.palDrag, w.x, w.y);
     state.palDrag = null; ghost.hidden = true;
   });
@@ -11003,8 +11216,10 @@ function renderInspector() {
     }
     el.innerHTML =
       section('Компонент', '<div class="kv"><span class="k">Тип</span><span class="v">' + esc(def.name) + '</span></div>' +
+        (c.faction ? '<div class="kv"><span class="k">Фракция</span><span class="v">' + esc(c.faction) + '</span></div>' : '') +
         field('Позиционное обозначение', '<input class="input" data-prop="ref" value="' + esc(c.ref || '') + '">') +
         field('Наименование', '<input class="input" data-prop="name" value="' + esc(c.name || '') + '">') +
+        '<div style="margin:6px 0 2px"><button type="button" class="btn ghost" data-act="rename" title="Переименовать компонент: позиционное обозначение и наименование">✎ Переименовать…</button></div>' +
         coordFields +
         (state.viewMode === '3d' ?
           '<p style="margin:6px 0 0;font-size:10.5px;color:var(--dim)">Y — высота над полом. Тяните компонент по полу, <b>Shift</b> + тяните — подъём.</p>' :
@@ -11630,6 +11845,7 @@ function renderInspector() {
       else if (act === 'duplicate') duplicateSelection();
       else if (act === 'delete') deleteSelection();
       else if (act === 'center') centerOn(Object.keys(state.sel)[0]);
+      else if (act === 'rename') { var krn = Object.keys(state.sel); if (krn.length === 1) openCompRenameDialog(compById(krn[0])); }
       else if (act === 'flipSide') {
         var kb = Object.keys(state.sel);
         var cflip = kb.length === 1 ? compById(kb[0]) : null;
@@ -15536,6 +15752,37 @@ function renderInspector() {
     modalPhoto = null;
     var p = $('#typePhotoPrev'); p.src = ''; p.hidden = true; this.hidden = true;
   });
+  /* ===== модальное окно «Создать устройство» ===== */
+  (function bindDeviceModal() {
+    var dlg = document.getElementById('devModal'); if (!dlg) return;
+    $('#devCancel').addEventListener('click', closeDeviceModal);
+    $('#devSave').addEventListener('click', saveDeviceFromModal);
+    dlg.addEventListener('click', function (e) { if (e.target === dlg) closeDeviceModal(); });
+    $('#devPhotoBtn').addEventListener('click', function () { $('#devPhoto').click(); });
+    $('#devPhoto').addEventListener('change', function () {
+      var f = this.files && this.files[0]; if (!f) return;
+      var rd = new FileReader();
+      rd.onload = function () {
+        var img = new Image();
+        img.onload = function () {
+          var max = 600;
+          var sc = Math.min(1, max / Math.max(img.width, img.height));
+          var cw = Math.max(1, Math.round(img.width * sc)), ch = Math.max(1, Math.round(img.height * sc));
+          var cnv = document.createElement('canvas'); cnv.width = cw; cnv.height = ch;
+          cnv.getContext('2d').drawImage(img, 0, 0, cw, ch);
+          devModalPhoto = cnv.toDataURL('image/jpeg', 0.8);
+          var p = $('#devPhotoPrev'); p.src = devModalPhoto; p.hidden = false;
+          $('#devPhotoClear').hidden = false;
+        };
+        img.src = rd.result;
+      };
+      rd.readAsDataURL(f); this.value = '';
+    });
+    $('#devPhotoClear').addEventListener('click', function () {
+      devModalPhoto = null;
+      var p = $('#devPhotoPrev'); p.src = ''; p.hidden = true; this.hidden = true;
+    });
+  })();
   $('#typeRows').addEventListener('input', updateTypePreview);
   $('#typeCols').addEventListener('input', updateTypePreview);
   $('#typePins').addEventListener('input', updateTypePreview);
@@ -15967,6 +16214,10 @@ var cmh = e.target.closest ? e.target.closest('[data-cm-h]') : null;
     }
     if (!$('#typeModal').hidden) {
       if (e.key === 'Escape') closeTypeModal();
+      return;
+    }
+    if (!$('#devModal').hidden) {
+      if (e.key === 'Escape') closeDeviceModal();
       return;
     }
     var qaModal = document.getElementById('quickAddModal');
@@ -17860,6 +18111,7 @@ var cmh = e.target.closest ? e.target.closest('[data-cm-h]') : null;
     hostProject = null;
     bindInspectorEvents();
     loadCustomTypes();
+    loadCustomDevices();
     loadAccountSession();
     var saved = null;
     try { saved = localStorage.getItem(KEY); } catch (e) { }

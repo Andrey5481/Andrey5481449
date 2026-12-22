@@ -534,6 +534,53 @@
     var toolsNow = SW.mcp.handle({ jsonrpc: '2.0', id: 3, method: 'tools/list' }).result.tools;
     check('MCP: инструмент delete_revision в tools/list', toolsNow.some(function (t) { return t.name === 'delete_revision'; }), toolsNow.length);
 
+
+    /* ---------- v1.4.0: переименование компонентов и типов, свои устройства ---------- */
+    SW.state.viewMode = 'schem'; SW.state.sel = {}; SW.render(); await sleep(120);
+    document.querySelector('.side.left .side-tab[data-tab="lib"]').click(); await sleep(120);
+    var nCreated = SW.catalogImport('name;pins\nТест-переименование 4P;4\n');
+    check('v1.4: свой разъём создан для теста переименования', nCreated === 1 && !!document.querySelector('.pal-item [data-rename-type]'), nCreated);
+    var renBtn = document.querySelector('.pal-item [data-rename-type]');
+    var renTypeId = renBtn ? renBtn.getAttribute('data-rename-type') : '';
+    renBtn.click(); await sleep(80);
+    var rnOv = document.querySelector('.sw-rename-overlay');
+    check('v1.4: диалог переименования типа открывается из палитры', !!rnOv && !!rnOv.querySelector('.sw-rn-tname'), '');
+    var catComp = SW.addComponent(renTypeId, 300, 500); SW.render(); await sleep(80);
+    rnOv.querySelector('.sw-rn-tname').value = 'Переименованный разъём 4P';
+    rnOv.querySelector('[data-rn="ok"]').click(); await sleep(150);
+    check('v1.4: тип переименован в палитре и каталоге', !!document.querySelector('.pal-item[data-type="' + renTypeId + '"] .pal-name') && document.querySelector('.pal-item[data-type="' + renTypeId + '"] .pal-name').textContent === 'Переименованный разъём 4P' && SW.catalog().some(function (e) { return e.id === renTypeId && e.name === 'Переименованный разъём 4P'; }), '');
+    check('v1.4: экземпляр типа получил новое имя', catComp.name === 'Переименованный разъём 4P', catComp.name);
+    SW.state.sel = {}; SW.state.sel[catComp.id] = true; SW.state.rightTab = 'props';
+    document.querySelector('.side.right .side-tab[data-tab="props"]').click(); SW.render(); await sleep(120);
+    var insBtn = document.querySelector('#inspector [data-act="rename"]');
+    check('v1.4: в свойствах компонента есть кнопка «Переименовать…»', !!insBtn, '');
+    insBtn.click(); await sleep(80);
+    var rn2 = document.querySelector('.sw-rename-overlay');
+    check('v1.4: диалог переименования компонента открывается', !!rn2 && rn2.querySelector('.sw-rn-ref').value === (catComp.ref || '') && rn2.querySelector('.sw-rn-name').value === 'Переименованный разъём 4P', '');
+    rn2.querySelector('.sw-rn-ref').value = 'ECU9';
+    rn2.querySelector('.sw-rn-name').value = 'Блок управления (тест)';
+    rn2.querySelector('[data-rn="ok"]').click(); await sleep(120);
+    check('v1.4: переименование меняет ref и name экземпляра', catComp.ref === 'ECU9' && catComp.name === 'Блок управления (тест)' && !document.querySelector('.sw-rename-overlay'), catComp.ref + ' / ' + catComp.name);
+    document.querySelector('.side.left .side-tab[data-tab="devices"]').click(); await sleep(120);
+    var devBtn = document.querySelector('#btnNewDevice');
+    check('v1.4: вкладка «Устройства» — кнопка «Создать устройство»', !!devBtn, '');
+    devBtn.click(); await sleep(100);
+    var dm = document.querySelector('#devModal');
+    check('v1.4: модалка устройства открыта, разъёмы из компонентов в списке', !!dm && !dm.hidden && document.querySelectorAll('#devConnector option').length >= 1, dm && dm.hidden);
+    document.querySelector('#devName').value = 'Датчик коленвала';
+    document.querySelector('#devFraction').value = 'Мотор';
+    document.querySelector('#devConnector').value = 'dt2';
+    document.querySelector('#devSave').click(); await sleep(150);
+    var devCard = document.querySelector('.dev-custom[data-device]');
+    check('v1.4: устройство создано и показано в «Своих устройствах»', !!devCard && devCard.querySelector('.dev-name').textContent === 'Датчик коленвала' && devCard.querySelector('.dev-sub').textContent.indexOf('Фракция: Мотор') >= 0, devCard ? devCard.textContent.slice(0, 80) : 'нет карточки');
+    var nC3 = SW.project.components.length;
+    devCard.click(); await sleep(150);
+    var devComp = SW.project.components[SW.project.components.length - 1];
+    check('v1.4: клик по устройству добавляет компонент с именем, фракцией и разъёмом', SW.project.components.length === nC3 + 1 && devComp.name === 'Датчик коленвала' && devComp.faction === 'Мотор' && devComp.type === 'dt2', JSON.stringify({ n: SW.project.components.length, name: devComp.name, f: devComp.faction, t: devComp.type }));
+    SW.state.sel = {}; SW.state.sel[devComp.id] = true; SW.state.rightTab = 'props'; SW.render(); await sleep(120);
+    check('v1.4: в свойствах устройства показаны фракция и кнопка переименования', document.querySelector('#inspector').textContent.indexOf('Фракция') >= 0 && document.querySelector('#inspector').textContent.indexOf('Мотор') >= 0 && !!document.querySelector('#inspector [data-act="rename"]'), '');
+    check('v1.4: своё устройство сохранено в localStorage', (localStorage.getItem('sportwire.customDevices.v1') || '').indexOf('Датчик коленвала') >= 0 && (localStorage.getItem('sportwire.customDevices.v1') || '').indexOf('Мотор') >= 0, '');
+
   } catch (e) {
     fail++; out.push('EXCEPTION ' + (e && e.stack ? e.stack : e));
   }
