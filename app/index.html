@@ -102,8 +102,15 @@
       <button class="icon-btn" id="btnPrint" title="Печать (Ctrl+P)">
         <svg viewBox="0 0 24 24"><path d="M6 9V3h12v6M6 18H4a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="7" rx="1"/></svg>
       </button>
+      <button class="btn ghost docs-btn" id="btnDocs" type="button" aria-haspopup="true" aria-expanded="false" title="Нарезка, сборка, ревизии">Документы <span class="docs-caret">▾</span></button>
     </div>
   </header>
+
+  <div id="docsMenu" class="tb-menu" hidden role="menu" aria-label="Нарезка, сборка, ревизии">
+    <button type="button" class="tb-menu-item" data-docs-tab="cutlist" role="menuitem"><b>Нарезка</b><i>Лист нарезки проводов</i></button>
+    <button type="button" class="tb-menu-item" data-docs-tab="build" role="menuitem"><b>Сборка</b><i>Чек-лист сборки жгута</i></button>
+    <button type="button" class="tb-menu-item" data-docs-tab="revs" role="menuitem"><b>Ревизии</b><i>Снимки и откат проекта</i></button>
+  </div>
 
   <main class="layout">
     <aside class="side left">
@@ -221,9 +228,6 @@
         <button class="side-tab active" data-tab="props">Свойства</button>
         <button class="side-tab" data-tab="checks">Проверки</button>
         <button class="side-tab" data-tab="spec">Спецификация</button>
-        <button class="side-tab" data-tab="cutlist">Нарезка</button>
-        <button class="side-tab" data-tab="build">Сборка</button>
-        <button class="side-tab" data-tab="revs">Ревизии</button>
       </div>
       <div id="inspector" class="inspector scroll"></div>
     </aside>
@@ -240,7 +244,7 @@
     <div class="status-right">
       <span id="statSave" class="save-ind">Автосохранение включено</span>
       <span class="dot-sep"></span>
-      <span id="statVersion" class="ver-chip" title="Версия SportWire Studio">v1.11.1</span>
+      <span id="statVersion" class="ver-chip" title="Версия SportWire Studio">v1.12.0</span>
       <span class="dot-sep"></span>
       <span id="statZoom">100%</span>
     </div>
@@ -591,7 +595,7 @@
     </div>
     <div class="st-foot">
       <button class="btn ghost st-reset" id="stReset" type="button">Сбросить настройки</button>
-      <div class="st-version" id="stVersion">SportWire Studio · версия 1.11.1</div>
+      <div class="st-version" id="stVersion">SportWire Studio · версия 1.12.0</div>
       <div class="st-foot-actions">
         <button class="btn primary" id="stDone" type="button">Готово</button>
       </div>

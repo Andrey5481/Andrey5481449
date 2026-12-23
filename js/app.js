@@ -5,7 +5,7 @@
 
   /* Версия приложения. Должна совпадать с тегом релиза на GitHub (vX.Y.Z).
      Это единственный источник версии: build.ps1 и заголовок окна читают её отсюда. */
-  var APP_VERSION = '1.11.1';
+  var APP_VERSION = '1.12.0';
 
   var SVGNS = 'http://www.w3.org/2000/svg';
   var KEY = 'sportwire.autosave.v1';
@@ -14471,12 +14471,14 @@ function renderInspector() {
       if (tb.dataset.tab === 'lib') { $('#search').value = ''; renderPalette(); }
       var sr = document.querySelector('.search-row');
       if (sr) sr.style.display = (tb.dataset.tab === 'lib' || tb.dataset.tab === 'wires') ? 'flex' : 'none';
-      if (tb.closest('.side.right')) { state.rightTab = tb.dataset.tab; renderInspector(); }
+      if (tb.closest('.side.right')) { setRightTab(tb.dataset.tab); renderInspector(); }
     });
   });
   function setRightTab(t) {
     state.rightTab = t;
     document.querySelectorAll('.side.right .side-tab').forEach(function (x) { x.classList.toggle('active', x.dataset.tab === t); });
+    var _db = document.getElementById('btnDocs');
+    if (_db) _db.classList.toggle('active', t === 'cutlist' || t === 'build' || t === 'revs');
   }
   function openRightPanel(tab) {
     if (tab) setRightTab(tab);
@@ -14485,7 +14487,48 @@ function renderInspector() {
   }
   function closeRightPanel() {
     if (document.body.classList.contains('right-open')) document.body.classList.remove('right-open');
+    var _db = document.getElementById('btnDocs');
+    if (_db) _db.classList.remove('active');
   }
+  /* v1.12.0: «Нарезка», «Сборка», «Ревизии» вынесены из вкладок правой панели в кнопку «Документы»
+     рядом с PNG / PDF / печатью; кнопка открывает меню, пункт меню — соответствующую правую панель. */
+  function closeDocsMenu() {
+    var m = document.getElementById('docsMenu'); if (m) m.hidden = true;
+    var b = document.getElementById('btnDocs'); if (b) b.setAttribute('aria-expanded', 'false');
+  }
+  function openDocsMenu() {
+    var m = document.getElementById('docsMenu'), b = document.getElementById('btnDocs');
+    if (!m || !b) return;
+    m.hidden = false;
+    var r = b.getBoundingClientRect();
+    var mw = m.offsetWidth || 220;
+    var left = Math.max(8, Math.min(r.right - mw, (window.innerWidth || 1400) - mw - 8));
+    m.style.left = Math.round(left) + 'px';
+    m.style.top = Math.round(Math.min(r.bottom + 6, (window.innerHeight || 800) - 150)) + 'px';
+    b.setAttribute('aria-expanded', 'true');
+    var first = m.querySelector('.tb-menu-item');
+    if (first) { try { first.focus({ preventScroll: true }); } catch (e) { } }
+  }
+  function toggleDocsMenu() {
+    var m = document.getElementById('docsMenu');
+    if (m && !m.hidden) closeDocsMenu(); else openDocsMenu();
+  }
+  (function bindDocsMenu() {
+    var b = document.getElementById('btnDocs'), m = document.getElementById('docsMenu');
+    if (b) b.addEventListener('click', function (e) { e.stopPropagation(); toggleDocsMenu(); });
+    if (m) m.addEventListener('click', function (e) {
+      var it = e.target.closest ? e.target.closest('[data-docs-tab]') : null;
+      if (!it) return;
+      var t = it.getAttribute('data-docs-tab');
+      closeDocsMenu();
+      openRightPanel(t);
+    });
+    document.addEventListener('click', function (e) {
+      if (!m || m.hidden) return;
+      if (e.target && e.target.closest && (e.target.closest('#docsMenu') || e.target.closest('#btnDocs'))) return;
+      closeDocsMenu();
+    });
+  })();
   document.addEventListener('pointerdown', function (e) {
     if (!document.body.classList.contains('right-open')) return;
     if (e.target && e.target.closest && e.target.closest('.side.right')) return;
@@ -16391,6 +16434,8 @@ var cmh = e.target.closest ? e.target.closest('[data-cm-h]') : null;
       else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { savePrincipalNoteDialog(false); e.preventDefault(); }
       return;
     }
+    var dmEsc = document.getElementById('docsMenu');
+    if (dmEsc && !dmEsc.hidden && e.key === 'Escape') { closeDocsMenu(); e.preventDefault(); return; }
     var tag = (e.target.tagName || '').toLowerCase();
     if (tag === 'input' || tag === 'textarea' || tag === 'select') {
       if (e.key === 'Escape') e.target.blur();

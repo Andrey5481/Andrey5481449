@@ -103,8 +103,15 @@
       <button class="icon-btn" id="btnPrint" title="Печать (Ctrl+P)">
         <svg viewBox="0 0 24 24"><path d="M6 9V3h12v6M6 18H4a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="7" rx="1"/></svg>
       </button>
+      <button class="btn ghost docs-btn" id="btnDocs" type="button" aria-haspopup="true" aria-expanded="false" title="Нарезка, сборка, ревизии">Документы <span class="docs-caret">▾</span></button>
     </div>
   </header>
+
+  <div id="docsMenu" class="tb-menu" hidden role="menu" aria-label="Нарезка, сборка, ревизии">
+    <button type="button" class="tb-menu-item" data-docs-tab="cutlist" role="menuitem"><b>Нарезка</b><i>Лист нарезки проводов</i></button>
+    <button type="button" class="tb-menu-item" data-docs-tab="build" role="menuitem"><b>Сборка</b><i>Чек-лист сборки жгута</i></button>
+    <button type="button" class="tb-menu-item" data-docs-tab="revs" role="menuitem"><b>Ревизии</b><i>Снимки и откат проекта</i></button>
+  </div>
 
   <main class="layout">
     <aside class="side left">
@@ -222,9 +229,6 @@
         <button class="side-tab active" data-tab="props">Свойства</button>
         <button class="side-tab" data-tab="checks">Проверки</button>
         <button class="side-tab" data-tab="spec">Спецификация</button>
-        <button class="side-tab" data-tab="cutlist">Нарезка</button>
-        <button class="side-tab" data-tab="build">Сборка</button>
-        <button class="side-tab" data-tab="revs">Ревизии</button>
       </div>
       <div id="inspector" class="inspector scroll"></div>
     </aside>
@@ -241,7 +245,7 @@
     <div class="status-right">
       <span id="statSave" class="save-ind">Автосохранение включено</span>
       <span class="dot-sep"></span>
-      <span id="statVersion" class="ver-chip" title="Версия SportWire Studio">v1.11.1</span>
+      <span id="statVersion" class="ver-chip" title="Версия SportWire Studio">v1.12.0</span>
       <span class="dot-sep"></span>
       <span id="statZoom">100%</span>
     </div>
@@ -592,7 +596,7 @@
     </div>
     <div class="st-foot">
       <button class="btn ghost st-reset" id="stReset" type="button">Сбросить настройки</button>
-      <div class="st-version" id="stVersion">SportWire Studio · версия 1.11.1</div>
+      <div class="st-version" id="stVersion">SportWire Studio · версия 1.12.0</div>
       <div class="st-foot-actions">
         <button class="btn primary" id="stDone" type="button">Готово</button>
       </div>
@@ -839,8 +843,15 @@
     check('Спецификация: рендер без undefined', specText.indexOf('undefined') < 0, specText.slice(specText.indexOf('undefined') - 80, specText.indexOf('undefined') + 40));
     check('Спецификация: есть строка PDM и контакты', specText.indexOf('DT 2P') >= 0 && specText.indexOf('контакты для') >= 0, '');
     check('Спецификация: наценка и итог', specText.indexOf('Наценка 10 %') >= 0 && specText.indexOf('Итого') >= 0, '');
-    var cutTab = document.querySelector('.side.right .side-tab[data-tab="cutlist"]');
-    cutTab.click();
+    function openDocsTab(t) {
+      var db = document.getElementById('btnDocs');
+      if (!db) return false;
+      db.click();
+      var mi = document.querySelector('#docsMenu [data-docs-tab="' + t + '"]');
+      if (mi) mi.click();
+      return !!mi;
+    }
+    openDocsTab('cutlist');
     await sleep(200);
     var cutText = ins.textContent;
     check('Нарезка: вкладка рендерится', cutText.indexOf('ЛИСТ НАРЕЗКИ') >= 0 || cutText.indexOf('Лист нарезки') >= 0, cutText.slice(0, 100));
@@ -1057,7 +1068,7 @@
     check('Ревизии: пустое имя получает автоназвание', rv2 && /^Ревизия 2/.test(rv2.name) && rv2.stats.wires === 4, rv2 && rv2.name);
     check('Ревизии: их две, новые сверху', SW.projectRevisions().length === 2 && SW.projectRevisions()[0].id === rv2.id, SW.projectRevisions().map(function (r) { return r.name; }).join(' | '));
     /* вкладка «Ревизии» в правой панели */
-    document.querySelector('.side.right .side-tab[data-tab="revs"]').click();
+    openDocsTab('revs');
     var revHtml = document.getElementById('inspector').innerHTML;
     check('Ревизии: вкладка показывает список и кнопки', revHtml.indexOf('Ревизии проекта') >= 0 && revHtml.indexOf('Базовая') >= 0 && revHtml.indexOf('data-act="revDiff"') >= 0 && revHtml.indexOf('data-act="revRestore"') >= 0 && revHtml.indexOf('data-act="revDelete"') >= 0, revHtml.slice(0, 120));
     /* сравнение с текущим состоянием */
@@ -1096,7 +1107,7 @@
     check('Чек-лист: 7 этапов сборки', ck.stages.length === 7 && stTitles.indexOf('Нарезка проводов') >= 0 && stTitles.indexOf('Зачистка концов') >= 0 && stTitles.indexOf('Обжим контактов') >= 0 && stTitles.indexOf('Вставка в колодки') >= 0 && stTitles.indexOf('Сборка жгутов') >= 0 && stTitles.indexOf('Прозвонка') >= 0 && stTitles.indexOf('Финальная проверка') >= 0, stTitles);
     check('Чек-лист: пункты строятся из проводов (нарезка=3, прозвонка=3)', ck.stages[0].items.length === 3 && ck.stages[5].items.length === 3 && ck.total === ck.stages.reduce(function (s, x) { return s + x.items.length; }, 0), ck.total);
     check('Чек-лист: в начале ничего не отмечено', ck.done === 0 && ck.pct === 0, ck.done + '/' + ck.total);
-    document.querySelector('.side.right .side-tab[data-tab="build"]').click();
+    openDocsTab('build');
     var clHtml = document.getElementById('inspector').innerHTML;
     check('Чек-лист: вкладка «Сборка» показывает прогресс и пункты', clHtml.indexOf('Чек-лист сборки') >= 0 && clHtml.indexOf('cl-item') >= 0 && clHtml.indexOf('data-cl="cut:') >= 0 && clHtml.indexOf('Нарезать W1') >= 0, clHtml.slice(0, 150));
     var firstCb = document.querySelector('#inspector input[data-cl]');
@@ -1114,10 +1125,10 @@
     /* отметка + «скрыть выполненные» + сброс */
     var cutItemId = SW.checklist().stages[0].items[0].id;
     SW.setChecklistItem(cutItemId, true);
-    if (SW.state.rightTab !== 'build') document.querySelector('.side.right .side-tab[data-tab="build"]').click();
+    if (SW.state.rightTab !== 'build') openDocsTab('build');
     else document.getElementById('inspector').innerHTML = '';
     document.querySelector('.side.right .side-tab[data-tab="spec"]').click();
-    document.querySelector('.side.right .side-tab[data-tab="build"]').click();
+    openDocsTab('build');
     check('Чек-лист: прогресс отображается в вкладке после отметки', document.getElementById('inspector').innerHTML.indexOf('1</b> из') >= 0 || document.getElementById('inspector').textContent.indexOf('1 из') >= 0, document.getElementById('inspector').textContent.slice(0, 80));
     var hideBtn = document.querySelector('[data-act="clHide"]');
     if (hideBtn) hideBtn.click(); await sleep(80);
@@ -1567,6 +1578,30 @@
     check('v1.11.1: провод после завершения получает выбранные цвет/полосу/сечение, а черновик исчезает', !!rw && rw.color === '#1565c0' && rw.color2 === '#e9e9e9' && rw.gauge === 2.5 && !document.querySelector('#layerOverlay .rubber-wire'), rw ? rw.color + '/' + rw.color2 + '/' + rw.gauge : 'no wire');
     rBoard.setPointerCapture = rspc; rBoard.releasePointerCapture = rrpc;
     SW.mouseMode('select'); SW.state.sel = {}; SW.state.wireDraft = null; SW.state.drag = null; SW.render(); await sleep(120);
+
+    /* ---------- v1.12.0: Нарезка / Сборка / Ревизии — кнопка «Документы» у PNG / PDF / печати ---------- */
+    var rtTabs = Array.prototype.slice.call(document.querySelectorAll('.side.right .side-tab')).map(function (x) { return x.dataset.tab; });
+    check('v1.12.0: в правой панели остались только вкладки Свойства / Проверки / Спецификация', rtTabs.length === 3 && rtTabs.join(',') === 'props,checks,spec', rtTabs.join(','));
+    var docsBtn = document.getElementById('btnDocs');
+    var expGrp = docsBtn && docsBtn.closest('.export-group');
+    check('v1.12.0: кнопка «Документы» стоит рядом с PNG / PDF / печатью', !!docsBtn && !!expGrp && !!expGrp.querySelector('#btnPng') && !!expGrp.querySelector('#btnPdf') && !!expGrp.querySelector('#btnPrint'), docsBtn ? docsBtn.textContent : 'no btn');
+    var docsMenu = document.getElementById('docsMenu');
+    check('v1.12.0: меню «Документы» скрыто по умолчанию и содержит Нарезку, Сборку, Ревизии', !!docsMenu && docsMenu.hidden === true && docsMenu.querySelectorAll('[data-docs-tab]').length === 3 && docsMenu.textContent.indexOf('Нарезка') >= 0 && docsMenu.textContent.indexOf('Сборка') >= 0 && docsMenu.textContent.indexOf('Ревизии') >= 0, docsMenu ? docsMenu.textContent.slice(0, 80) : 'no menu');
+    if (docsBtn) docsBtn.click(); await sleep(150);
+    check('v1.12.0: клик по «Документы» открывает меню (aria-expanded=true)', docsMenu.hidden === false && docsBtn.getAttribute('aria-expanded') === 'true', docsMenu.hidden);
+    var cutItem = docsMenu.querySelector('[data-docs-tab="cutlist"]'); if (cutItem) cutItem.click(); await sleep(250);
+    var insEnd = document.getElementById('inspector').textContent;
+    check('v1.12.0: пункт «Нарезка» открывает правую панель с листом нарезки; меню закрылось, кнопка активна', SW.state.rightTab === 'cutlist' && document.body.classList.contains('right-open') && (insEnd.indexOf('ЛИСТ НАРЕЗКИ') >= 0 || insEnd.indexOf('Лист нарезки') >= 0) && docsMenu.hidden === true && docsBtn.classList.contains('active'), SW.state.rightTab + ' | ' + insEnd.slice(0, 60));
+    openDocsTab('build'); await sleep(250);
+    check('v1.12.0: пункт «Сборка» открывает чек-лист сборки', SW.state.rightTab === 'build' && document.getElementById('inspector').textContent.indexOf('Чек-лист сборки') >= 0, SW.state.rightTab);
+    openDocsTab('revs'); await sleep(250);
+    check('v1.12.0: пункт «Ревизии» открывает ревизии проекта', SW.state.rightTab === 'revs' && document.getElementById('inspector').textContent.indexOf('Ревизии проекта') >= 0, SW.state.rightTab);
+    var propsTabEnd = document.querySelector('.side.right .side-tab[data-tab="props"]'); if (propsTabEnd) propsTabEnd.click(); await sleep(200);
+    check('v1.12.0: вкладка «Свойства» снова доступна и снимает подсветку кнопки «Документы»', SW.state.rightTab === 'props' && !docsBtn.classList.contains('active'), SW.state.rightTab);
+    docsBtn.click(); await sleep(120);
+    var escEv = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: 'Escape', code: 'Escape' });
+    document.dispatchEvent(escEv); await sleep(120);
+    check('v1.12.0: Esc закрывает меню «Документы»', docsMenu.hidden === true && docsBtn.getAttribute('aria-expanded') === 'false', docsMenu.hidden);
   } catch (e) {
     fail++; out.push('EXCEPTION ' + (e && e.stack ? e.stack : e));
   }
