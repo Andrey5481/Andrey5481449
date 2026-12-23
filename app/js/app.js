@@ -5,7 +5,7 @@
 
   /* Версия приложения. Должна совпадать с тегом релиза на GitHub (vX.Y.Z).
      Это единственный источник версии: build.ps1 и заголовок окна читают её отсюда. */
-  var APP_VERSION = '1.11.0';
+  var APP_VERSION = '1.11.1';
 
   var SVGNS = 'http://www.w3.org/2000/svg';
   var KEY = 'sportwire.autosave.v1';
@@ -5040,7 +5040,14 @@ function wireBends(w) {
       var target = hoverPos || (wtarget ? { x: wtarget.x, y: wtarget.y } : null) || state.wireDraft.mouse || aBase;
       if (!hoverPos && !wtarget && state.wireDraft.mouse && project.snap !== false) target = { x: snap(target.x), y: snap(target.y) };
       var a = pinPosToward(ca, state.wireDraft.a.p, target.x) || aBase;
-      o += '<path class="rubber" d="' + roundedPath(routeFree(a, da, target)) + '"/>';
+      /* v1.11.1: черновик провода при трассировке — цвета и толщины выбранного провода (а не оранжевый фиксированный) */
+      var draftD = roundedPath(routeFree(a, da, target));
+      var dcol = state.wireColor || '#c62828';
+      var dsw = strokeFor(state.wireGauge);
+      o += '<g class="rubber-wire">';
+      o += '<path class="rubber" d="' + draftD + '" style="stroke:' + esc(dcol) + ';stroke-width:' + round1(dsw) + '"/>';
+      if (state.wireColor2) o += '<path class="rubber rubber2" d="' + draftD + '" style="stroke:' + esc(state.wireColor2) + ';stroke-width:' + round1(Math.max(1.1, dsw * 0.36)) + '"/>';
+      o += '</g>';
       o += '<circle class="snap-dot" cx="' + a.x + '" cy="' + a.y + '" r="2.4"/>';
       if (hoverPos) o += '<circle class="hover-ring" cx="' + hoverPos.x + '" cy="' + hoverPos.y + '" r="6"/>';
       else if (wtarget) o += '<circle class="hover-ring" cx="' + wtarget.x + '" cy="' + wtarget.y + '" r="6"/><circle class="snap-dot" cx="' + wtarget.x + '" cy="' + wtarget.y + '" r="2.4"/>';

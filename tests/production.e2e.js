@@ -819,6 +819,45 @@
     if (catSearchM) { catSearchM.value = ''; catSearchM.dispatchEvent(new Event('input', { bubbles: true })); await sleep(200); }
     var catDoneM = document.getElementById('catDone'); if (catDoneM) catDoneM.click(); await sleep(200);
     check('v1.11.0: каталог закрывается кнопкой «Готово»', document.getElementById('catalogModal').hidden === true, '');
+
+    /* ---------- v1.11.1: черновик провода при трассировке — цвета и толщины выбранного провода ---------- */
+    var rtab = document.querySelector('.side.left .side-tab[data-tab="wires"]'); if (rtab) rtab.click();
+    await sleep(350);
+    var rb = document.querySelector('#palette .color-chip[data-base="синий"]');
+    if (rb) rb.click(); await sleep(200);
+    var rg = document.querySelector('#palette .sec-chip[data-gauge="2.5"]');
+    if (rg) rg.click(); await sleep(200);
+    SW.mouseMode('wire'); await sleep(150);
+    var rc1 = SW.addComponent('custom_corsa_1128', 300, 700);
+    var rc2 = SW.addComponent('custom_corsa_1128', 800, 700);
+    SW.state.sel = {}; SW.render(); SW.fit(); await sleep(350);
+    function rEv(el2, type, x2, y2) {
+      el2.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, button: 0, buttons: type === 'pointerup' ? 0 : 1, clientX: x2, clientY: y2, pointerId: 1, pointerType: 'mouse', isPrimary: true }));
+    }
+    function rCenter(e2) { var r2 = e2.getBoundingClientRect(); return { x: r2.left + r2.width / 2, y: r2.top + r2.height / 2 }; }
+    var rBoard = document.getElementById('board');
+    var rspc = rBoard.setPointerCapture, rrpc = rBoard.releasePointerCapture;
+    rBoard.setPointerCapture = function () { }; rBoard.releasePointerCapture = function () { };
+    var rp1 = document.querySelector('g.comp[data-comp="' + rc1.id + '"] [data-pin="1"]');
+    var rc1c = rCenter(rp1);
+    rEv(rp1, 'pointerdown', rc1c.x, rc1c.y); await sleep(100);
+    rEv(rBoard, 'pointermove', rc1c.x + 90, rc1c.y - 10); await sleep(150);
+    var rub = document.querySelector('#layerOverlay .rubber');
+    var rubCS = rub ? getComputedStyle(rub) : null;
+    check('v1.11.1: черновик провода при трассировке — выбранный цвет (синий) и толщина выбранного сечения (2.5 → 2.9px)', !!rub && rubCS.stroke === 'rgb(21, 101, 192)' && Math.abs(parseFloat(rubCS.strokeWidth) - 2.9) < 0.01 && !!rub.closest('.rubber-wire'), rub ? rubCS.stroke + ' ' + rubCS.strokeWidth : 'no rubber');
+    var rs = document.querySelector('#palette .color-chip[data-stripe="белый"]');
+    if (rs) rs.click(); await sleep(150);
+    SW.render(); await sleep(200);
+    var rub2 = document.querySelector('#layerOverlay .rubber2');
+    check('v1.11.1: полоса второго цвета видна и у черновика провода', !!rub2 && getComputedStyle(rub2).stroke === 'rgb(233, 233, 233)' && !!SW.state.wireColor2, rub2 ? getComputedStyle(rub2).stroke : 'no stripe');
+    var rp2 = document.querySelector('g.comp[data-comp="' + rc2.id + '"] [data-pin="1"]');
+    var rc2c = rCenter(rp2);
+    rEv(rp2, 'pointerdown', rc2c.x, rc2c.y); await sleep(120);
+    rEv(rBoard, 'pointerup', rc2c.x, rc2c.y); await sleep(150);
+    var rw = SW.project.wires[SW.project.wires.length - 1];
+    check('v1.11.1: провод после завершения получает выбранные цвет/полосу/сечение, а черновик исчезает', !!rw && rw.color === '#1565c0' && rw.color2 === '#e9e9e9' && rw.gauge === 2.5 && !document.querySelector('#layerOverlay .rubber-wire'), rw ? rw.color + '/' + rw.color2 + '/' + rw.gauge : 'no wire');
+    rBoard.setPointerCapture = rspc; rBoard.releasePointerCapture = rrpc;
+    SW.mouseMode('select'); SW.state.sel = {}; SW.state.wireDraft = null; SW.state.drag = null; SW.render(); await sleep(120);
   } catch (e) {
     fail++; out.push('EXCEPTION ' + (e && e.stack ? e.stack : e));
   }
