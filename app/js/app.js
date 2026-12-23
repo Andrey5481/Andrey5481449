@@ -5,7 +5,7 @@
 
   /* Версия приложения. Должна совпадать с тегом релиза на GitHub (vX.Y.Z).
      Это единственный источник версии: build.ps1 и заголовок окна читают её отсюда. */
-  var APP_VERSION = '1.12.0';
+  var APP_VERSION = '1.13.0';
 
   var SVGNS = 'http://www.w3.org/2000/svg';
   var KEY = 'sportwire.autosave.v1';
@@ -10262,7 +10262,7 @@ if (startBendDraft(w, wpt)) renderAll();
       '<rect x="145" y="132.5" width="12" height="3.5" rx="1.7" fill="#263544" stroke="#5e7286" stroke-width=".7"/>' +
       '</svg>';
   }
-  /* ===== свои устройства: название, фракция, фото, разъём из компонентов ===== */
+  /* ===== свои устройства: название, назначение (бывшая «фракция»), фото, разъём из компонентов ===== */
   function deviceConnectorIds() {
     return Object.keys(LIB).filter(function (id) {
       var d = LIB[id];
@@ -10308,7 +10308,7 @@ if (startBendDraft(w, wpt)) renderAll();
     if (!ids.length) { toast('Сначала создайте разъём в «Компонентах»', 'err'); return; }
     var ttl = document.getElementById('devModalTitle'); if (ttl) ttl.textContent = ed ? 'Изменить устройство' : 'Создать устройство';
     var nm = document.getElementById('devName'); if (nm) nm.value = ed ? ed.name : '';
-    var fr = document.getElementById('devFraction'); if (fr) fr.value = ed ? (ed.fraction || '') : '';
+    var frInput = document.getElementById('devFraction'); if (frInput) frInput.value = ed ? (ed.fraction || '') : '';
     var sel = document.getElementById('devConnector');
     if (sel) {
       sel.innerHTML = ids.map(function (id) {
@@ -10318,10 +10318,17 @@ if (startBendDraft(w, wpt)) renderAll();
       if (ed && LIB[ed.connector]) sel.value = ed.connector;
     }
     var dl = document.getElementById('devFractionList');
-    if (dl) {
-      var frs = {};
-      customDevices.forEach(function (x) { if (x.fraction) frs[x.fraction] = 1; });
-      dl.innerHTML = Object.keys(frs).map(function (f) { return '<option value="' + esc(f) + '"></option>'; }).join('');
+    var frs = {};
+    customDevices.forEach(function (x) { if (x.fraction) frs[x.fraction] = 1; });
+    (project.components || []).forEach(function (c) { if (c.faction) frs[c.faction] = 1; });
+    var frNames = Object.keys(frs);
+    if (dl) dl.innerHTML = frNames.map(function (f) { return '<option value="' + esc(f) + '"></option>'; }).join('');
+    var pchips = document.getElementById('devPurposeChips');
+    if (pchips) {
+      pchips.innerHTML = frNames.length ? frNames.map(function (f) {
+        var isAct = (ed && ed.fraction === f) || (!ed && frInput && frInput.value === f);
+        return '<button type="button" class="dev-purpose-chip' + (isAct ? ' active' : '') + '" data-purpose="' + esc(f) + '" title="Подставить назначение «' + esc(f) + '»">' + esc(f) + '</button>';
+      }).join('') : '<span class="dev-purpose-empty">Пока нет назначений — введите первое, и оно станет группой в «Устройствах».</span>';
     }
     devModalPhoto = ed && ed.photo ? ed.photo : null;
     var pp = document.getElementById('devPhotoPrev');
@@ -10378,32 +10385,78 @@ if (startBendDraft(w, wpt)) renderAll();
       '<div class="dev-illo-wrap">' + illo + '</div>' +
       '<div class="dev-meta"><div class="dev-name">' + esc(title) + '</div><div class="dev-sub">' + esc(sub) + '</div></div></div>';
   }
+  /* v1.13.0: в «Устройствах» свои устройства сгруппированы по назначению — группы-«вкладки» сворачиваются
+     (как разделы в «Компонентах»); иллюстрации в карточках сделаны компактными (миниатюра слева). */
+  function devPurposeColor(name) {
+    var str = String(name || ''), hh = 0;
+    for (var i = 0; i < str.length; i++) hh = (hh * 31 + str.charCodeAt(i)) & 0xffff;
+    return 'hsl(' + (hh % 360) + ', 58%, 62%)';
+  }
+  function deviceGroupHtml(key, title, color, cards) {
+    var collapsed = !!paletteCollapsed[key];
+    return '<div class="pal-subcat dev-subcat' + (collapsed ? ' collapsed' : '') + '" data-subcat-wrap="' + esc(key) + '">' +
+      '<button type="button" class="pal-subcat-head" data-subcat-toggle="' + esc(key) + '" aria-expanded="' + (collapsed ? 'false' : 'true') + '" title="' + (collapsed ? 'Развернуть' : 'Свернуть') + '">' +
+        '<span class="pal-subcat-dot" style="background:' + color + '"></span>' +
+        '<span class="pal-subcat-name">' + esc(title) + '</span>' +
+        '<span class="pal-subcat-count">' + cards.length + '</span>' +
+        '<span class="pal-subcat-chev"><svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4.5l3 3 3-3"/></svg></span>' +
+      '</button>' +
+      '<div class="pal-subcat-body"><div class="pal-grid dev-grid">' + cards.join('') + '</div></div>' +
+    '</div>';
+  }
+  function deviceCustomCardHtml(d) {
+    var def = LIB[d.connector];
+    var cname = def ? def.name : d.connector;
+    var cnt = def ? def.pins.length : 0;
+    var sub = cname + ' · ' + cnt + ' конт.';
+    var illo = d.photo ? '<img class="dev-photo" src="' + esc(d.photo) + '" alt="">' : paletteSVG(d.connector);
+    return '<div class="pal-item dev-item dev-custom" draggable="true" data-device="' + esc(d.id) + '" data-type="' + esc(d.connector) + '" title="Клик — добавить устройство на схему (разъём: ' + esc(cname) + '), перетащить — на канву">' +
+      '<div class="dev-illo-wrap">' + illo + '</div>' +
+      '<div class="dev-meta"><div class="dev-name">' + esc(d.name) + '</div><div class="dev-sub">' + esc(sub) + '</div></div>' +
+      '<button class="pal-edit" type="button" data-edit-device="' + esc(d.id) + '" title="Изменить устройство">✎</button>' +
+      '<button class="pal-del" type="button" data-del-device="' + esc(d.id) + '" title="Удалить устройство">×</button>' +
+      '</div>';
+  }
   function renderDevices() {
     var el = $('#palette');
-    var html = '<div class="pal-actions"><button class="btn ghost" id="btnNewDevice" title="Создать своё устройство: фото, фракция, название и разъём из компонентов">+ Создать устройство</button></div>';
-    html += '<div class="cat"><div class="cat-title">Устройства</div><div class="pal-grid dev-grid">';
-    html += deviceCardHtml('pdm30', 'PDM30', 'Блок распределения питания · 30 выходов · 68 конт.');
-    html += deviceCardHtml('fury', 'G4X Fury', 'ЭБУ управления двигателем · 68 конт.');
-    html += '</div></div>';
+    var html = '<div class="pal-actions"><button class="btn ghost" id="btnNewDevice" title="Создать своё устройство: фото, назначение, название и разъём из компонентов">+ Создать устройство</button></div>';
+    html += '<div class="cat"><div class="cat-title">Устройства</div>' +
+      deviceGroupHtml('dev:builtin', 'Встроенные', '#9aa4ad', [
+        deviceCardHtml('pdm30', 'PDM30', 'Блок распределения питания · 30 выходов · 68 конт.'),
+        deviceCardHtml('fury', 'G4X Fury', 'ЭБУ управления двигателем · 68 конт.')
+      ]) + '</div>';
     if (customDevices.length) {
-      html += '<div class="cat"><div class="cat-title">Свои устройства</div><div class="pal-grid dev-grid">';
+      var groups = {}, order = [];
       customDevices.forEach(function (d) {
-        var def = LIB[d.connector];
-        var cname = def ? def.name : d.connector;
-        var cnt = def ? def.pins.length : 0;
-        var sub = (d.fraction ? ('Фракция: ' + d.fraction + ' · ') : '') + cname + ' · ' + cnt + ' конт.';
-        var illo = d.photo ? '<img class="dev-photo" src="' + esc(d.photo) + '" alt="">' : paletteSVG(d.connector);
-        html += '<div class="pal-item dev-item dev-custom" draggable="true" data-device="' + esc(d.id) + '" data-type="' + esc(d.connector) + '" title="Клик — добавить устройство на схему (разъём: ' + esc(cname) + '), перетащить — на канву">' +
-          '<div class="dev-illo-wrap">' + illo + '</div>' +
-          '<div class="dev-meta"><div class="dev-name">' + esc(d.name) + '</div><div class="dev-sub">' + esc(sub) + '</div></div>' +
-          '<button class="pal-edit" type="button" data-edit-device="' + esc(d.id) + '" title="Изменить устройство">✎</button>' +
-          '<button class="pal-del" type="button" data-del-device="' + esc(d.id) + '" title="Удалить устройство">×</button>' +
-          '</div>';
+        var fr = String(d.fraction == null ? '' : d.fraction).trim() || 'Без назначения';
+        if (!groups[fr]) { groups[fr] = []; order.push(fr); }
+        groups[fr].push(d);
       });
-      html += '</div></div>';
+      var noIdx = order.indexOf('Без назначения');
+      if (noIdx >= 0) { order.splice(noIdx, 1); order.push('Без назначения'); }
+      html += '<div class="cat"><div class="cat-title">Свои устройства</div>' + order.map(function (fr) {
+        var col = fr === 'Без назначения' ? '#6b7785' : devPurposeColor(fr);
+        return deviceGroupHtml('dev:' + fr, fr, col, groups[fr].map(deviceCustomCardHtml));
+      }).join('') + '</div>';
     }
     el.innerHTML = html;
   }
+  (function bindDevPurposeChips() {
+    document.addEventListener('click', function (e) {
+      var ch = e.target && e.target.closest ? e.target.closest('#devPurposeChips [data-purpose]') : null;
+      if (!ch) return;
+      var inp = document.getElementById('devFraction');
+      if (inp) inp.value = ch.getAttribute('data-purpose');
+      var all = document.querySelectorAll('#devPurposeChips [data-purpose]');
+      for (var i = 0; i < all.length; i++) all[i].classList.toggle('active', all[i] === ch);
+    });
+    var dmi = document.getElementById('devFraction');
+    if (dmi) dmi.addEventListener('input', function () {
+      var v = dmi.value;
+      var all = document.querySelectorAll('#devPurposeChips [data-purpose]');
+      for (var i = 0; i < all.length; i++) all[i].classList.toggle('active', all[i].getAttribute('data-purpose') === v);
+    });
+  })();
   function paletteItemHtml(id) {
     var d = LIB[id];
     var del = d.custom ? '<button class="pal-del" data-del-type="' + id + '" title="Удалить свой компонент">×</button>' : '';
@@ -11335,7 +11388,7 @@ function renderInspector() {
     }
     el.innerHTML =
       section('Компонент', '<div class="kv"><span class="k">Тип</span><span class="v">' + esc(def.name) + '</span></div>' +
-        (c.faction ? '<div class="kv"><span class="k">Фракция</span><span class="v">' + esc(c.faction) + '</span></div>' : '') +
+        (c.faction ? '<div class="kv"><span class="k">Назначение</span><span class="v">' + esc(c.faction) + '</span></div>' : '') +
         field('Позиционное обозначение', '<input class="input" data-prop="ref" value="' + esc(c.ref || '') + '">') +
         field('Наименование', '<input class="input" data-prop="name" value="' + esc(c.name || '') + '">') +
         '<div style="margin:6px 0 2px"><button type="button" class="btn ghost" data-act="rename" title="Переименовать компонент: позиционное обозначение и наименование">✎ Переименовать…</button></div>' +

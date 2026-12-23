@@ -579,13 +579,15 @@
     document.querySelector('#devConnector').value = 'dt2';
     document.querySelector('#devSave').click(); await sleep(150);
     var devCard = document.querySelector('.dev-custom[data-device]');
-    check('v1.4: устройство создано и показано в «Своих устройствах»', !!devCard && devCard.querySelector('.dev-name').textContent === 'Датчик коленвала' && devCard.querySelector('.dev-sub').textContent.indexOf('Фракция: Мотор') >= 0, devCard ? devCard.textContent.slice(0, 80) : 'нет карточки');
+    var devGrpV14 = devCard ? devCard.closest('.dev-subcat') : null;
+    var devGrpTitleV14 = devGrpV14 ? devGrpV14.querySelector('.pal-subcat-name').textContent : '';
+    check('v1.4: устройство создано и показано в «Своих устройствах» — в группе «Назначение: Мотор»', !!devCard && devCard.querySelector('.dev-name').textContent === 'Датчик коленвала' && devGrpTitleV14 === 'Мотор' && devGrpV14.querySelector('.pal-subcat-count').textContent === '1', devCard ? devGrpTitleV14 + ' / ' + devCard.textContent.slice(0, 60) : 'нет карточки');
     var nC3 = SW.project.components.length;
     devCard.click(); await sleep(150);
     var devComp = SW.project.components[SW.project.components.length - 1];
     check('v1.4: клик по устройству добавляет компонент с именем, фракцией и разъёмом', SW.project.components.length === nC3 + 1 && devComp.name === 'Датчик коленвала' && devComp.faction === 'Мотор' && devComp.type === 'dt2', JSON.stringify({ n: SW.project.components.length, name: devComp.name, f: devComp.faction, t: devComp.type }));
     SW.state.sel = {}; SW.state.sel[devComp.id] = true; SW.state.rightTab = 'props'; SW.render(); await sleep(120);
-    check('v1.4: в свойствах устройства показаны фракция и кнопка переименования', document.querySelector('#inspector').textContent.indexOf('Фракция') >= 0 && document.querySelector('#inspector').textContent.indexOf('Мотор') >= 0 && !!document.querySelector('#inspector [data-act="rename"]'), '');
+    check('v1.4: в свойствах устройства показаны «Назначение» и кнопка переименования', document.querySelector('#inspector').textContent.indexOf('Назначение') >= 0 && document.querySelector('#inspector').textContent.indexOf('Мотор') >= 0 && !!document.querySelector('#inspector [data-act="rename"]'), '');
     check('v1.4: своё устройство сохранено в localStorage', (localStorage.getItem('sportwire.customDevices.v1') || '').indexOf('Датчик коленвала') >= 0 && (localStorage.getItem('sportwire.customDevices.v1') || '').indexOf('Мотор') >= 0, '');
 
 
@@ -889,6 +891,44 @@
     var escEv = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: 'Escape', code: 'Escape' });
     document.dispatchEvent(escEv); await sleep(120);
     check('v1.12.0: Esc закрывает меню «Документы»', docsMenu.hidden === true && docsBtn.getAttribute('aria-expanded') === 'false', docsMenu.hidden);
+
+    /* ---------- v1.13.0: свои устройства — «Назначение», группы-вкладки по назначению, компактные иллюстрации ---------- */
+    document.body.classList.add('left-open');
+    var devTabL = document.querySelector('.side.left .side-tab[data-tab="devices"]');
+    if (devTabL) devTabL.click();
+    await sleep(300);
+    var palDev = document.getElementById('palette');
+    check('v1.13.0: в «Устройствах» нет слова «Фракция»', !!palDev && palDev.textContent.indexOf('Фракция') < 0, palDev ? palDev.textContent.slice(0, 80) : '');
+    var devGrpHeads = Array.prototype.slice.call(palDev.querySelectorAll('.dev-subcat .pal-subcat-head'));
+    var devGrpTitles = devGrpHeads.map(function (h) { return h.querySelector('.pal-subcat-name').textContent; });
+    check('v1.13.0: свои устройства сгруппированы по назначению — сворачиваемые группы с шевроном и счётчиком', devGrpTitles.indexOf('Мотор') >= 0 && devGrpTitles.indexOf('Встроенные') >= 0 && devGrpHeads.every(function (h) { return !!h.querySelector('.pal-subcat-chev svg') && h.getAttribute('aria-expanded') === 'true'; }), devGrpTitles.join('|'));
+    var motorHead = devGrpHeads.filter(function (h) { return h.querySelector('.pal-subcat-name').textContent === 'Мотор'; })[0];
+    var motorGrp = motorHead ? motorHead.closest('.dev-subcat') : null;
+    if (motorHead) motorHead.click(); await sleep(200);
+    var motorVis = 0; if (motorGrp) Array.prototype.forEach.call(motorGrp.querySelectorAll('.dev-item'), function (r) { if (r.getBoundingClientRect().height > 0) motorVis++; });
+    check('v1.13.0: клик по группе назначения сворачивает её (строки скрыты, aria-expanded=false)', !!motorGrp && motorGrp.classList.contains('collapsed') && motorHead.getAttribute('aria-expanded') === 'false' && motorVis === 0, 'visible=' + motorVis);
+    if (motorHead) motorHead.click(); await sleep(200);
+    var motorVis2 = 0; if (motorGrp) Array.prototype.forEach.call(motorGrp.querySelectorAll('.dev-item'), function (r) { if (r.getBoundingClientRect().height > 0) motorVis2++; });
+    check('v1.13.0: повторный клик разворачивает группу назначения', !!motorGrp && !motorGrp.classList.contains('collapsed') && motorHead.getAttribute('aria-expanded') === 'true' && motorVis2 >= 1, 'visible=' + motorVis2 + ' collapsed=' + (motorGrp ? motorGrp.classList.contains('collapsed') : '?') + ' aria=' + (motorHead ? motorHead.getAttribute('aria-expanded') : '?') + ' conn=' + (motorHead ? motorHead.isConnected : '?') + ' sameGrp=' + (motorHead && motorHead.closest('.dev-subcat') === motorGrp) + ' palHasMotor=' + (palDev.innerHTML.indexOf('Мотор') >= 0));
+    var devIlloEl = palDev.querySelector('.dev-subcat .dev-item .dev-illo-wrap');
+    var devIlloRect = devIlloEl ? devIlloEl.getBoundingClientRect() : null;
+    check('v1.13.0: иллюстрации устройств компактные — миниатюра слева 56×44 (не больше 60×50)', !!devIlloRect && devIlloRect.width <= 60 && devIlloRect.height <= 50 && devIlloRect.width >= 40, devIlloRect ? Math.round(devIlloRect.width) + '×' + Math.round(devIlloRect.height) : 'none');
+    var newDevBtnL = document.getElementById('btnNewDevice'); if (newDevBtnL) newDevBtnL.click();
+    await sleep(250);
+    var dm2 = document.getElementById('devModal');
+    var dmText2 = dm2 ? dm2.textContent : '';
+    check('v1.13.0: в окне создания устройства поле называется «Назначение», а не «Фракция»', !!dm2 && dmText2.indexOf('Назначение') >= 0 && dmText2.indexOf('Фракция') < 0, '');
+    var chips2 = Array.prototype.slice.call(document.querySelectorAll('#devPurposeChips [data-purpose]'));
+    check('v1.13.0: в окне создания показаны чипы существующих назначений (есть «Мотор»)', chips2.length >= 1 && chips2.some(function (c) { return c.getAttribute('data-purpose') === 'Мотор'; }), chips2.map(function (c) { return c.textContent; }).join(','));
+    var chipMotor = chips2.filter(function (c) { return c.getAttribute('data-purpose') === 'Мотор'; })[0];
+    if (chipMotor) chipMotor.click(); await sleep(100);
+    check('v1.13.0: клик по чипу подставляет назначение в поле', document.getElementById('devFraction').value === 'Мотор', document.getElementById('devFraction').value);
+    document.getElementById('devName').value = 'Тест-устройство';
+    document.getElementById('devFraction').value = 'Питание';
+    document.getElementById('devConnector').value = 'dt2';
+    document.getElementById('devSave').click(); await sleep(350);
+    var newGrpHeads = Array.prototype.slice.call(palDev.querySelectorAll('.dev-subcat .pal-subcat-head')).map(function (h) { return h.querySelector('.pal-subcat-name').textContent; });
+    check('v1.13.0: новое назначение «Питание», введённое при создании, стало группой-«вкладкой» в устройствах', newGrpHeads.indexOf('Питание') >= 0 && palDev.textContent.indexOf('Тест-устройство') >= 0, newGrpHeads.join('|'));
   } catch (e) {
     fail++; out.push('EXCEPTION ' + (e && e.stack ? e.stack : e));
   }

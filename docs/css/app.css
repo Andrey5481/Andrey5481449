@@ -273,15 +273,24 @@ body.right-open .side.right { display: flex; }
 .pal-edit { position: absolute; top: 2px; right: 18px; width: 14px; height: 14px; border-radius: 4px; border: 1px solid var(--line); background: rgba(10,15,21,.85); color: var(--muted); font-size: 10px; line-height: 1; cursor: pointer; padding: 0; display: none; }
 .pal-item:hover .pal-edit { display: block; }
 .pal-edit:hover { color: #ffb15c; border-color: rgba(255,177,92,.55); }
-.dev-photo { width: 100%; height: 76px; object-fit: cover; border-radius: 5px; display: block; }
-.pal-item.dev-item .dev-illo-wrap { position: relative; }
-.dev-grid { grid-template-columns: 1fr; gap: 7px; }
-.pal-item.dev-item { align-items: stretch; justify-content: flex-start; text-align: left; padding: 5px 5px 6px; gap: 5px; min-height: 0; }
-.pal-item.dev-item .dev-illo-wrap { border-radius: 6px; border: 1px solid rgba(255,255,255,.06); background: radial-gradient(120% 130% at 50% 0%, #192634 0%, #0a1118 72%); padding: 5px 5px 4px; overflow: hidden; }
-.pal-item.dev-item svg.dev-illo { width: 100%; height: auto; display: block; overflow: visible; }
-.dev-meta { display: flex; flex-direction: column; gap: 1px; padding: 0 1px; }
-.dev-name { font-size: 11.5px; font-weight: 600; color: var(--txt); line-height: 1.18; }
+/* v1.13.0: компактные иллюстрации устройств — миниатюра 56×44 слева, название/разъём справа */
+.dev-photo { width: 100%; height: 100%; object-fit: contain; border-radius: 4px; display: block; }
+.dev-grid { grid-template-columns: 1fr; gap: 5px; }
+.pal-item.dev-item { flex-direction: row; align-items: center; justify-content: flex-start; text-align: left; padding: 5px 8px 5px 5px; gap: 8px; min-height: 0; }
+.pal-item.dev-item .dev-illo-wrap { position: relative; flex: 0 0 56px; width: 56px; height: 44px; display: flex; align-items: center; justify-content: center; border-radius: 6px; border: 1px solid rgba(255,255,255,.06); background: radial-gradient(120% 130% at 50% 0%, #192634 0%, #0a1118 72%); padding: 2px; overflow: hidden; }
+.pal-item.dev-item .dev-illo-wrap svg { width: 100%; height: 100%; display: block; overflow: visible; }
+.dev-meta { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 1px; padding: 0 1px; }
+.dev-name { font-size: 11.5px; font-weight: 600; color: var(--txt); line-height: 1.18; overflow-wrap: anywhere; }
 .dev-sub { font-size: 9px; color: var(--dim); line-height: 1.28; }
+.dev-subcat { margin: 0 0 6px; }
+.dev-subcat .pal-subcat-body { padding: 0 5px 5px; }
+/* чипы «Назначение» в окне создания устройства */
+.dev-purpose-chips { display: flex; flex-wrap: wrap; gap: 4px; margin: 4px 0 2px; }
+.dev-purpose-chip { border: 1px solid var(--line); background: #0d141b; color: var(--muted); border-radius: 12px; padding: 2px 9px; font: inherit; font-size: 10px; line-height: 1.5; cursor: pointer; }
+.dev-purpose-chip:hover { color: #ffffff; border-color: rgba(255,150,80,.5); }
+.dev-purpose-chip.active { color: #ffd7b8; border-color: rgba(255,154,77,.65); background: var(--accent-soft); }
+.dev-purpose-empty { font-size: 10px; color: var(--dim); }
+.dev-purpose-hint { margin: 0 0 9px; }
 
 .mod-card {
   background: var(--panel-2);

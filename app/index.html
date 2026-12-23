@@ -244,7 +244,7 @@
     <div class="status-right">
       <span id="statSave" class="save-ind">Автосохранение включено</span>
       <span class="dot-sep"></span>
-      <span id="statVersion" class="ver-chip" title="Версия SportWire Studio">v1.12.0</span>
+      <span id="statVersion" class="ver-chip" title="Версия SportWire Studio">v1.13.0</span>
       <span class="dot-sep"></span>
       <span id="statZoom">100%</span>
     </div>
@@ -308,12 +308,14 @@
 <div id="devModal" class="modal" hidden>
   <div class="modal-card">
     <h3 id="devModalTitle">Создать устройство</h3>
-    <p class="modal-sub">Устройство появится во вкладке «Устройства»: фото, фракция, название и прикреплённый разъём из компонентов. На схеме добавится сам разъём с названием и фото устройства.</p>
+    <p class="modal-sub">Устройство появится во вкладке «Устройства»: фото, назначение, название и прикреплённый разъём из компонентов. Назначение — это группа-«вкладка» устройства; на схеме добавится сам разъём с названием и фото устройства.</p>
     <label>Название устройства</label>
     <input id="devName" class="input" maxlength="60" placeholder="Например, Датчик коленвала" spellcheck="false">
-    <label>Фракция</label>
-    <input id="devFraction" class="input" maxlength="40" list="devFractionList" placeholder="Например, Мотор / Салон / Питание" spellcheck="false">
+    <label>Назначение</label>
+    <input id="devFraction" class="input" maxlength="40" list="devFractionList" placeholder="Например, Мотор / Салон / Питание" spellcheck="false" autocomplete="off">
     <datalist id="devFractionList"></datalist>
+    <div class="dev-purpose-chips" id="devPurposeChips"></div>
+    <div class="pal-hint dev-purpose-hint">Выберите назначение из списка или введите новое — оно станет группой-«вкладкой» в списке устройств.</div>
     <label>Разъём из компонентов</label>
     <select id="devConnector" class="input"></select>
     <label>Фото устройства</label>
@@ -595,7 +597,7 @@
     </div>
     <div class="st-foot">
       <button class="btn ghost st-reset" id="stReset" type="button">Сбросить настройки</button>
-      <div class="st-version" id="stVersion">SportWire Studio · версия 1.12.0</div>
+      <div class="st-version" id="stVersion">SportWire Studio · версия 1.13.0</div>
       <div class="st-foot-actions">
         <button class="btn primary" id="stDone" type="button">Готово</button>
       </div>
