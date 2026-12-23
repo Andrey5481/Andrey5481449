@@ -241,7 +241,7 @@
     <div class="status-right">
       <span id="statSave" class="save-ind">Автосохранение включено</span>
       <span class="dot-sep"></span>
-      <span id="statVersion" class="ver-chip" title="Версия SportWire Studio">v1.10.0</span>
+      <span id="statVersion" class="ver-chip" title="Версия SportWire Studio">v1.11.0</span>
       <span class="dot-sep"></span>
       <span id="statZoom">100%</span>
     </div>
@@ -592,7 +592,7 @@
     </div>
     <div class="st-foot">
       <button class="btn ghost st-reset" id="stReset" type="button">Сбросить настройки</button>
-      <div class="st-version" id="stVersion">SportWire Studio · версия 1.10.0</div>
+      <div class="st-version" id="stVersion">SportWire Studio · версия 1.11.0</div>
       <div class="st-foot-actions">
         <button class="btn primary" id="stDone" type="button">Готово</button>
       </div>
@@ -1498,6 +1498,36 @@
     }
     modeBoard.setPointerCapture = _spc0; modeBoard.releasePointerCapture = _rpc0;
     SW.state.sel = {}; SW.state.wireDraft = null; SW.state.drag = null; SW.render(); await sleep(120);
+
+    /* ---------- v1.11.0: каталог — сворачиваемые серии и мини-иллюстрации разъёмов ---------- */
+    if (!document.getElementById('btnCatalog')) { var tlM = document.querySelector('.side.left .side-tab[data-tab="lib"]'); if (tlM) tlM.click(); await sleep(300); }
+    var btnCatM = document.getElementById('btnCatalog'); if (btnCatM) btnCatM.click();
+    await sleep(500);
+    var catBM = document.getElementById('catBody');
+    var catHeadsM = catBM ? Array.prototype.slice.call(catBM.querySelectorAll('.cat-group-h')) : [];
+    var catTitlesM = catHeadsM.map(function (h) { return h.querySelector('.cat-group-name').textContent + ':' + h.querySelector('.cat-group-count').textContent; });
+    var catStdOK = ['DT:6', 'DTM:6', 'DTP:2', 'SUPERSEAL:2', 'TE / Corsa:26'].every(function (x) { return catTitlesM.indexOf(x) >= 0; });
+    check('v1.11.0: каталог открыт, серии — сворачиваемые заголовки-кнопки с шевроном и счётчиком', !!catBM && catHeadsM.length >= 5 && catStdOK && catHeadsM.every(function (h) { return h.tagName === 'BUTTON' && !!h.querySelector('.cat-group-chev svg') && h.getAttribute('aria-expanded') === 'true'; }), catTitlesM.join('|'));
+    var catRowsM = catBM ? catBM.querySelectorAll('.cat-row') : [];
+    var catRowIlloM = catBM ? Array.prototype.filter.call(catRowsM, function (r) { return !!r.querySelector('.cat-illo svg'); }).length : 0;
+    check('v1.11.0: у каждой строки каталога есть маленькая иллюстрация разъёма', catRowsM.length >= 42 && catRowIlloM === catRowsM.length, catRowsM.length + '/' + catRowIlloM);
+    var catDlRowM = Array.prototype.filter.call(catRowsM, function (r) { return r.textContent.indexOf('DL040-20S') >= 0; })[0];
+    var cat1813RowM = Array.prototype.filter.call(catRowsM, function (r) { return r.textContent.indexOf('1813039-1') >= 0; })[0];
+    check('v1.11.0: мини-иллюстрации те же: у DL040-20S 3D-превью, у 1813039-1 вектор', !!catDlRowM && !!catDlRowM.querySelector('.cat-illo image') && !!cat1813RowM && !!cat1813RowM.querySelector('.cat-illo svg') && !cat1813RowM.querySelector('.cat-illo image'), '');
+    var catTgM = catBM ? catBM.querySelector('[data-cat-toggle="TE / Corsa"]') : null;
+    if (catTgM) catTgM.click(); await sleep(200);
+    var catGrpM = catTgM ? catTgM.closest('.cat-group') : null;
+    var visCollM = 0; if (catGrpM) Array.prototype.forEach.call(catGrpM.querySelectorAll('.cat-row'), function (r) { if (r.getBoundingClientRect().height > 0) visCollM++; });
+    check('v1.11.0: клик по серии сворачивает её (aria-expanded=false, строки скрыты)', !!catGrpM && catGrpM.classList.contains('collapsed') && catTgM.getAttribute('aria-expanded') === 'false' && visCollM === 0, 'visible=' + visCollM);
+    if (catTgM) catTgM.click(); await sleep(200);
+    var visExpM = 0; if (catGrpM) Array.prototype.forEach.call(catGrpM.querySelectorAll('.cat-row'), function (r) { if (r.getBoundingClientRect().height > 0) visExpM++; });
+    check('v1.11.0: повторный клик разворачивает серию (все 26 строк снова видны)', !!catGrpM && !catGrpM.classList.contains('collapsed') && catTgM.getAttribute('aria-expanded') === 'true' && visExpM === 26, 'visible=' + visExpM);
+    var catSearchM = document.getElementById('catSearch');
+    if (catSearchM) { catSearchM.value = 'DL040'; catSearchM.dispatchEvent(new Event('input', { bubbles: true })); await sleep(250); }
+    check('v1.11.0: поиск по каталогу фильтрует строки и показывает иллюстрации', !!catBM && catBM.querySelectorAll('.cat-row').length === 1 && catBM.querySelectorAll('.cat-group.collapsed').length === 0 && catBM.querySelectorAll('.cat-row .cat-illo svg').length >= 1, catBM ? catBM.querySelectorAll('.cat-row').length : -1);
+    if (catSearchM) { catSearchM.value = ''; catSearchM.dispatchEvent(new Event('input', { bubbles: true })); await sleep(200); }
+    var catDoneM = document.getElementById('catDone'); if (catDoneM) catDoneM.click(); await sleep(200);
+    check('v1.11.0: каталог закрывается кнопкой «Готово»', document.getElementById('catalogModal').hidden === true, '');
   } catch (e) {
     fail++; out.push('EXCEPTION ' + (e && e.stack ? e.stack : e));
   }

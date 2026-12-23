@@ -5,7 +5,7 @@
 
   /* Версия приложения. Должна совпадать с тегом релиза на GitHub (vX.Y.Z).
      Это единственный источник версии: build.ps1 и заголовок окна читают её отсюда. */
-  var APP_VERSION = '1.10.0';
+  var APP_VERSION = '1.11.0';
 
   var SVGNS = 'http://www.w3.org/2000/svg';
   var KEY = 'sportwire.autosave.v1';
@@ -14032,6 +14032,7 @@ function renderInspector() {
 
   /* ---------- каталог разъёмов и контактов ---------- */
   var _catSearch = '';
+  var _catCollapsed = {}; /* v1.11.0: свёрнутые серии каталога (заголовки-«вкладки» кликабельны) */
   function catalogEntries() {
     var arr = [];
     Object.keys(LIB).forEach(function (id) {
@@ -14058,13 +14059,22 @@ function renderInspector() {
     list.forEach(function (e) { if (!groups[e.series]) { groups[e.series] = []; order.push(e.series); } groups[e.series].push(e); });
     var h = '';
     order.forEach(function (ser) {
-      h += '<div class="cat-group"><div class="cat-group-h">' + esc(ser) + ' <span>' + groups[ser].length + '</span></div>';
+      var collapsed = !q && !!_catCollapsed[ser];
+      h += '<div class="cat-group' + (collapsed ? ' collapsed' : '') + '" data-cat-series="' + esc(ser) + '">' +
+        '<button type="button" class="cat-group-h" data-cat-toggle="' + esc(ser) + '" aria-expanded="' + (collapsed ? 'false' : 'true') + '" title="' + (collapsed ? 'Развернуть' : 'Свернуть') + '">' +
+          '<span class="cat-group-chev"><svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4.5l3 3 3-3"/></svg></span>' +
+          '<span class="cat-group-name">' + esc(ser) + '</span>' +
+          '<span class="cat-group-count">' + groups[ser].length + '</span>' +
+        '</button>' +
+        '<div class="cat-group-body">';
       groups[ser].forEach(function (e) {
         var gr = (e.gaugeMin != null && e.gaugeMax != null) ? (String(e.gaugeMin).replace('.', ',') + '–' + String(e.gaugeMax).replace('.', ',') + ' мм²') : '—';
-        h += '<div class="cat-row"><div class="cat-name">' + esc(e.name) + '<i>' + e.pins + ' конт. · ' + esc(gr) + (e.custom ? ' · свой' : '') + (e.used ? ' · на схеме: ' + e.used : '') + '</i></div>' +
+        var illo = '';
+        try { illo = paletteSVG(e.id); } catch (errI) { illo = ''; }
+        h += '<div class="cat-row"><span class="cat-illo">' + illo + '</span><div class="cat-name">' + esc(e.name) + '<i>' + e.pins + ' конт. · ' + esc(gr) + (e.custom ? ' · свой' : '') + (e.used ? ' · на схеме: ' + e.used : '') + '</i></div>' +
           '<button class="btn ghost" type="button" data-cat-add="' + esc(e.id) + '">Добавить на схему</button></div>';
       });
-      h += '</div>';
+      h += '</div></div>';
     });
     return h;
   }
@@ -14182,6 +14192,16 @@ function renderInspector() {
     var dlg = document.getElementById('catalogModal'); if (!dlg) return;
     var body = document.getElementById('catBody');
     if (body) body.addEventListener('click', function (e) {
+      var tg = e.target.closest('[data-cat-toggle]');
+      if (tg) {
+        var ser = tg.getAttribute('data-cat-toggle');
+        _catCollapsed[ser] = !_catCollapsed[ser];
+        var grp = tg.closest('.cat-group');
+        if (grp) grp.classList.toggle('collapsed', !!_catCollapsed[ser]);
+        tg.setAttribute('aria-expanded', _catCollapsed[ser] ? 'false' : 'true');
+        tg.title = _catCollapsed[ser] ? 'Развернуть' : 'Свернуть';
+        return;
+      }
       var b = e.target.closest('[data-cat-add]'); if (!b) return;
       catalogAddComponent(b.getAttribute('data-cat-add'));
     });
