@@ -5,7 +5,7 @@
 
   /* Версия приложения. Должна совпадать с тегом релиза на GitHub (vX.Y.Z).
      Это единственный источник версии: build.ps1 и заголовок окна читают её отсюда. */
-  var APP_VERSION = '1.16.0';
+  var APP_VERSION = '1.17.0';
 
   var SVGNS = 'http://www.w3.org/2000/svg';
   var KEY = 'sportwire.autosave.v1';
@@ -126,6 +126,7 @@
     wireMarkers: [],
     wireMarkerPick: '#f9a825',
     wireMarkerOffset: 20,
+    ctxMarkerPick: '#f9a825',
     drag: null,
     lugRot: null,
     hover: null,
@@ -578,6 +579,57 @@
       tc.pinNames[tp] = eff;
     }
     return targets.length;
+  }
+  /* v1.17.0: переименование контакта двойным кликом по его названию прямо в таблице на канве (без окон) */
+  var _pinNameEditInput = null;
+  function closePinNameEditor() {
+    if (_pinNameEditInput && _pinNameEditInput.parentNode) _pinNameEditInput.parentNode.removeChild(_pinNameEditInput);
+    _pinNameEditInput = null;
+  }
+  function openPinNameInlineEditor(el) {
+    closePinNameEditor();
+    if (!el) return;
+    var parts = String(el.getAttribute('data-pinname-edit') || '').split('|');
+    var c = compById(parts[0]); var pid = parts[1];
+    if (!c || !findPin(c, pid)) return;
+    var cur = pinDisplayName(c, pid) || '';
+    var r = el.getBoundingClientRect();
+    var inp = document.createElement('input');
+    inp.className = 'wire-label-input pin-name-input';
+    inp.type = 'text';
+    inp.maxLength = 80;
+    inp.value = cur;
+    inp.placeholder = 'Имя контакта';
+    inp.title = 'Имя контакта. Enter — сохранить, Esc — отмена. Пусто — имя по умолчанию';
+    document.body.appendChild(inp);
+    _pinNameEditInput = inp;
+    inp.style.left = Math.round(r.left - 6) + 'px';
+    inp.style.top = Math.round(r.top - 3) + 'px';
+    inp.style.width = Math.max(120, Math.round(r.width + 30)) + 'px';
+    inp.style.height = Math.max(24, Math.round(r.height + 6)) + 'px';
+    inp.style.fontSize = '13px';
+    var done = false;
+    function finish(apply) {
+      if (done) return;
+      done = true;
+      var val = String(inp.value || '').trim();
+      if (_pinNameEditInput === inp) _pinNameEditInput = null;
+      if (inp.parentNode) inp.parentNode.removeChild(inp);
+      if (!apply || val === cur) return;
+      pushHistory();
+      setPinNameManual(c, pid, val);
+      projectDirty = true; scheduleAutosave();
+      renderAll();
+    }
+    inp.addEventListener('keydown', function (ev) {
+      ev.stopPropagation();
+      if (ev.key === 'Enter') { ev.preventDefault(); finish(true); }
+      else if (ev.key === 'Escape') { ev.preventDefault(); finish(false); }
+    });
+    inp.addEventListener('blur', function () { finish(true); });
+    inp.addEventListener('pointerdown', function (ev) { ev.stopPropagation(); });
+    inp.addEventListener('dblclick', function (ev) { ev.stopPropagation(); });
+    setTimeout(function () { try { inp.focus(); inp.select(); } catch (e) { } }, 0);
   }
   function pickNetNameSource(pins, preferredPins) {
     function isNamed(pr) { var cc = compById(pr.c); return !!cc && pinDisplayName(cc, pr.p) !== ''; }
@@ -2688,7 +2740,7 @@ function wireBends(w) {
         }
       }
       hRow += '<text x="' + FACE_NUM_X + '" y="' + ry + '" fill="' + col.num + '" font-weight="500" font-size="15" font-family="Segoe UI,Inter,system-ui,sans-serif">' + esc(p.id) + '</text>';
-      hRow += '<text x="' + FACE_NAME_X + '" y="' + ry + '" fill="' + col.name + '" font-size="15" font-family="Segoe UI,Inter,system-ui,sans-serif">' + esc(nm) + '</text>';
+      hRow += '<text class="pin-name-edit" data-pinname-edit="' + esc(c.id) + '|' + esc(p.id) + '" x="' + FACE_NAME_X + '" y="' + ry + '" fill="' + col.name + '" font-size="15" font-family="Segoe UI,Inter,system-ui,sans-serif">' + esc(nm) + '</text>';
       if (dstTxt) hRow += wirePathCalloutSvg(c, p, w, dstTxt, cy + 2, cy);
       hRow += facePinZones(c, p, cy, w, rowTop, step, inPrint);
       s += '<g class="face-pin-row' + (pinFocusKeep(c.id, p.id) ? ' keep' : '') + '">' + hRow + '</g>';
@@ -2778,7 +2830,7 @@ function wireBends(w) {
           rowHtml += '<text x="' + round1(FACE_NAME_X + mname.length * 7.8 + 5) + '" y="' + baseY + '" fill="' + col.muted + '" font-size="11" font-family="Segoe UI,Inter,system-ui,sans-serif">×' + r.span + '</text>';
         }
       } else {
-        rowHtml += '<text x="' + FACE_NAME_X + '" y="' + baseY + '" fill="' + col.name + '" font-size="15" font-family="Segoe UI,Inter,system-ui,sans-serif">' + esc(nm) + '</text>';
+        rowHtml += '<text class="pin-name-edit" data-pinname-edit="' + esc(c.id) + '|' + esc(p.id) + '" x="' + FACE_NAME_X + '" y="' + baseY + '" fill="' + col.name + '" font-size="15" font-family="Segoe UI,Inter,system-ui,sans-serif">' + esc(nm) + '</text>';
       }
       rowHtml += '<text x="' + FACE_NUM_X + '" y="' + baseY + '" fill="' + col.num + '" font-weight="500" font-size="15" font-family="Segoe UI,Inter,system-ui,sans-serif">' + esc(p.id) + '</text>';
       var dstTxt = '';
@@ -2848,7 +2900,7 @@ function wireBends(w) {
         }
       }
       hRow += '<text x="' + FACE_NUM_X + '" y="' + ry + '" fill="' + col.num + '" font-weight="500" font-size="15" font-family="Segoe UI,Inter,system-ui,sans-serif">' + esc(p.id) + '</text>';
-      hRow += '<text x="' + FACE_NAME_X + '" y="' + ry + '" fill="' + col.name + '" font-size="15" font-family="Segoe UI,Inter,system-ui,sans-serif">' + esc(nm) + '</text>';
+      hRow += '<text class="pin-name-edit" data-pinname-edit="' + esc(c.id) + '|' + esc(p.id) + '" x="' + FACE_NAME_X + '" y="' + ry + '" fill="' + col.name + '" font-size="15" font-family="Segoe UI,Inter,system-ui,sans-serif">' + esc(nm) + '</text>';
       if (dstTxt) hRow += wirePathCalloutSvg(c, p, w, dstTxt, cy + 2, cy);
       hRow += facePinZones(c, p, cy, w, rowTop, step, inPrint);
       s += '<g class="face-pin-row' + (pinFocusKeep(c.id, p.id) ? ' keep' : '') + '">' + hRow + '</g>';
@@ -2887,7 +2939,7 @@ function wireBends(w) {
       var keep = !inPrint && pinFocusKeep(c.id, p.id);
       s += '<g class="comp-pin' + (keep ? ' keep' : '') + '">';
       s += '<text class="panel-num" x="' + (side === 'L' ? 13 : 10) + '" y="' + (y + 3) + '">' + esc(p.label || p.id) + '</text>';
-      s += '<text class="panel-pinname" x="34" y="' + (y + 3) + '">' + esc(shortName(name, 19) || '—') + '</text>';
+      s += '<text class="panel-pinname pin-name-edit" data-pinname-edit="' + esc(c.id) + '|' + esc(p.id) + '" x="34" y="' + (y + 3) + '">' + esc(shortName(name, 19) || '—') + '</text>';
       if (side === 'R') s += '<line class="panel-leader" x1="150" y1="' + (y + 0.5) + '" x2="' + (w - 8) + '" y2="' + (y + 0.5) + '"/>';
       s += compPinMarkerSvg(c.id, p.id, px, y, inPrint, 2.6);
       s += '</g>';
@@ -3024,9 +3076,10 @@ function wireBends(w) {
   /* v1.16.0: маркеры на концах провода — цветные «бирки» на обоих концах с отступом от края (мм по масштабу схемы) */
   function cloneWireMarkers(list) {
     if (!Array.isArray(list)) return [];
-    return list.filter(function (m) { return m && typeof m.color === 'string'; }).map(function (m) {
-      return { color: m.color, offset: Math.max(0, Math.min(500, Number(m.offset) || 0)) };
-    });
+    return list.map(function (m) {
+      var col = typeof m === 'string' ? m : (m && typeof m.color === 'string' ? m.color : null);
+      return col ? { color: col } : null;
+    }).filter(Boolean);
   }
   function wirePointAt(pts, dist) {
     if (!pts || pts.length < 2) return null;
@@ -3057,21 +3110,23 @@ function wireBends(w) {
     var list = Array.isArray(w && w.markers) ? w.markers : [];
     if (!list.length || !pts || pts.length < 2) return '';
     var sw = strokeFor(w.gauge);
-    var scale = Math.max(0.1, Number(project && project.scale) || 5); /* мм на px */
     var total = polyLen(pts);
     if (total < 8) return '';
     var band = Math.max(4, Math.min(9, sw + 2.6));   /* длина маркера вдоль провода, px */
     var across = sw + 5;                             /* поперёк провода, px */
+    var gapEnd = 1.6;                                /* отступ первого маркера от кончика провода, px */
+    var gapBetween = 2.4;                            /* небольшой зазор между соседними маркерами, px */
     var out = '';
-    list.forEach(function (m) {
-      if (!m || typeof m.color !== 'string') return;
-      var offPx = Math.max(0, Number(m.offset) || 0) / scale;
-      var center = Math.max(offPx, band / 2 + 0.8);   /* маркер не наезжает на самый кончик */
+    list.forEach(function (m, i) {
+      var col = typeof m === 'string' ? m : (m && m.color);
+      if (typeof col !== 'string' || !col) return;
+      /* отступы только автоматические: 1-й маркер — от края, каждый следующий — сразу за предыдущим */
+      var center = band / 2 + gapEnd + i * (band + gapBetween);
       if (center + band / 2 > total - 0.5) return;
       [false, true].forEach(function (fromEnd) {
         var p = wirePointAt(pts, fromEnd ? (total - center) : center);
         if (!p) return;
-        out += '<rect class="wmarker" data-wmarker="' + esc(w.id) + '" x="' + round1(-band / 2) + '" y="' + round1(-across / 2) + '" width="' + round1(band) + '" height="' + round1(across) + '" rx="1.4" fill="' + esc(m.color) + '" stroke="#0b1118" stroke-opacity=".7" stroke-width=".8" pointer-events="none" transform="translate(' + round1(p.x) + ' ' + round1(p.y) + ') rotate(' + round1(p.ang) + ')"/>';
+        out += '<rect class="wmarker" data-wmarker="' + esc(w.id) + '" data-wmarker-idx="' + i + '" x="' + round1(-band / 2) + '" y="' + round1(-across / 2) + '" width="' + round1(band) + '" height="' + round1(across) + '" rx="1.4" fill="' + esc(col) + '" stroke="#0b1118" stroke-opacity=".7" stroke-width=".8" pointer-events="none" transform="translate(' + round1(p.x) + ' ' + round1(p.y) + ') rotate(' + round1(p.ang) + ')"/>';
       });
     });
     return out;
@@ -6723,6 +6778,17 @@ boardEl.addEventListener('wheel', function (e) {
 
   boardEl.addEventListener('dblclick', function (e) {
     if (state.viewMode === '3d') return;
+    if (state.viewMode === 'schem') {
+      var pnElD = e.target.closest ? e.target.closest('[data-pinname-edit]') : null;
+      if (!pnElD && document.elementsFromPoint) {
+        var elsD = document.elementsFromPoint(e.clientX, e.clientY);
+        for (var di = 0; di < elsD.length; di++) {
+          var candD = elsD[di].closest ? elsD[di].closest('[data-pinname-edit]') : null;
+          if (candD) { pnElD = candD; break; }
+        }
+      }
+      if (pnElD) { e.preventDefault(); e.stopPropagation(); openPinNameInlineEditor(pnElD); return; }
+    }
     if (state.viewMode === 'harness') {
       var hlenD = e.target.closest ? e.target.closest('[data-hlen]') : null;
       if (hlenD) {
@@ -10011,39 +10077,61 @@ if (startBendDraft(w, wpt)) renderAll();
       ? ('Материал «' + mat.name + '» назначен выбранным жгутам (' + targets.length + ')')
       : ('Материал «' + mat.name + '» назначен жгуту'), 'ok');
   }
+  /* v1.17.0: «Материалы жгута» — без вкладки «Все»: три категории (Термоусадка / Гофра / Обмотка)
+     показаны сворачиваемыми строками-группами (как группы в «Устройствах» / «Компонентах») */
+  var HM_CATS = [
+    { id: 'shrink', title: 'Термоусадка', color: '#ffb454' },
+    { id: 'corr', title: 'Гофра', color: '#8ea0b6' },
+    { id: 'wrap', title: 'Обмотка', color: '#7cc4ff' }
+  ];
+  function hmCardHtml(it) {
+    var open = state.harnessMatOpen === it.id;
+    var html = '<div class="hm-card' + (open ? ' open' : '') + '" data-hm-id="' + esc(it.id) + '">' +
+      '<div class="hm-card-top" role="button" tabindex="0" aria-expanded="' + (open ? 'true' : 'false') + '" data-hm-head="' + esc(it.id) + '"><div class="hm-prev">' + hmIllustration(it) + '</div>' +
+      '<div class="hm-main"><div class="hm-name">' + esc(it.name) + '</div><div class="hm-sub">' + esc(it.sub) + '</div>' +
+      '<div class="hm-badges">' + (it.chips || []).map(function (c) { return '<span class="hm-chip">' + esc(c) + '</span>'; }).join('') + '</div></div></div>';
+    if (open) {
+      html += '<div class="hm-details">' +
+        (it.specs || []).map(function (sp) { return '<div class="hm-kv"><span>' + esc(sp[0]) + '</span><b>' + esc(sp[1]) + '</b></div>'; }).join('') +
+        '<div class="hm-use">' + esc(it.use || '') + '</div>' +
+        '<button class="btn ghost wide hm-assign" type="button" data-hm-assign="' + esc(it.id) + '" title="Назначить материал выбранным на канве жгутам (несколько — Shift+клик)">Назначить выбранным жгутам</button>' +
+        '</div>';
+    }
+    html += '</div>';
+    return html;
+  }
   function renderHarnessMaterials() {
     var list = $('#hmList');
     if (!list) return;
     var q = ($('#hmSearch') && $('#hmSearch').value ? $('#hmSearch').value : '').trim().toLowerCase();
-    var cat = state.harnessMatTab || 'all';
     var st = list.scrollTop;
-    var items = HARNESS_MATERIALS.filter(function (it) {
-      if (cat !== 'all' && it.cat !== cat) return false;
-      if (!q) return true;
-      var hay = [it.name, it.sub, it.use, it.cat].concat(it.tags || []).concat(it.chips || []).join(' ').toLowerCase();
-      (it.specs || []).forEach(function (sp) { hay += (' ' + sp[0] + ' ' + sp[1]).toLowerCase(); });
-      return hay.indexOf(q) >= 0;
+    var html = '', any = false;
+    HM_CATS.forEach(function (cat) {
+      var items = HARNESS_MATERIALS.filter(function (it) {
+        if (it.cat !== cat.id) return false;
+        if (!q) return true;
+        var hay = [it.name, it.sub, it.use, it.cat].concat(it.tags || []).concat(it.chips || []).join(' ').toLowerCase();
+        (it.specs || []).forEach(function (sp) { hay += (' ' + sp[0] + ' ' + sp[1]).toLowerCase(); });
+        return hay.indexOf(q) >= 0;
+      });
+      if (!items.length) return;
+      any = true;
+      var ckey = 'hm:' + cat.id;
+      var collapsed = !q && !!paletteCollapsed[ckey];
+      html += '<div class="pal-subcat hm-subcat' + (collapsed ? ' collapsed' : '') + '" data-hm-group="' + cat.id + '">' +
+        '<button type="button" class="pal-subcat-head hm-cat-head" data-hm-toggle="' + ckey + '" aria-expanded="' + (collapsed ? 'false' : 'true') + '" title="' + (collapsed ? 'Развернуть' : 'Свернуть') + '">' +
+          '<span class="pal-subcat-dot" style="background:' + cat.color + '"></span>' +
+          '<span class="pal-subcat-name">' + esc(cat.title) + '</span>' +
+          '<span class="pal-subcat-count">' + items.length + '</span>' +
+          '<span class="pal-subcat-chev"><svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4.5l3 3 3-3"/></svg></span>' +
+        '</button>' +
+        '<div class="pal-subcat-body hm-group-body">' + items.map(hmCardHtml).join('') + '</div>' +
+      '</div>';
     });
-    if (!items.length) {
-      list.innerHTML = '<div class="pal-empty">Материалы не найдены — измените запрос или категорию.</div>';
+    if (!any) {
+      list.innerHTML = '<div class="pal-empty">Материалы не найдены — измените запрос.</div>';
       return;
     }
-    var html = '';
-    items.forEach(function (it) {
-      var open = state.harnessMatOpen === it.id;
-      html += '<div class="hm-card' + (open ? ' open' : '') + '" data-hm-id="' + esc(it.id) + '">' +
-        '<div class="hm-card-top" role="button" tabindex="0" aria-expanded="' + (open ? 'true' : 'false') + '" data-hm-head="' + esc(it.id) + '"><div class="hm-prev">' + hmIllustration(it) + '</div>' +
-        '<div class="hm-main"><div class="hm-name">' + esc(it.name) + '</div><div class="hm-sub">' + esc(it.sub) + '</div>' +
-        '<div class="hm-badges">' + (it.chips || []).map(function (c) { return '<span class="hm-chip">' + esc(c) + '</span>'; }).join('') + '</div></div></div>';
-      if (open) {
-        html += '<div class="hm-details">' +
-          (it.specs || []).map(function (sp) { return '<div class="hm-kv"><span>' + esc(sp[0]) + '</span><b>' + esc(sp[1]) + '</b></div>'; }).join('') +
-          '<div class="hm-use">' + esc(it.use || '') + '</div>' +
-          '<button class="btn ghost wide hm-assign" type="button" data-hm-assign="' + esc(it.id) + '" title="Назначить материал выбранным на канве жгутам (несколько — Shift+клик)">Назначить выбранным жгутам</button>' +
-          '</div>';
-      }
-      html += '</div>';
-    });
     list.innerHTML = html;
     list.scrollTop = st;
   }
@@ -10059,6 +10147,14 @@ if (startBendDraft(w, wpt)) renderAll();
     var list = $('#hmList');
     if (list) {
       list.addEventListener('click', function (e) {
+        var hmtg = e.target.closest ? e.target.closest('[data-hm-toggle]') : null;
+        if (hmtg) {
+          var hmtkey = hmtg.getAttribute('data-hm-toggle');
+          paletteCollapsed[hmtkey] = !paletteCollapsed[hmtkey];
+          savePaletteGroups();
+          renderHarnessMaterials();
+          return;
+        }
         var asg = e.target.closest ? e.target.closest('[data-hm-assign]') : null;
         if (asg) { hmAssignMaterial(asg.getAttribute('data-hm-assign')); return; }
         /* сворачиваем/раскрываем только по шапке карточки: клики по описанию и характеристикам не должны её закрывать */
@@ -10623,6 +10719,11 @@ if (startBendDraft(w, wpt)) renderAll();
         if (!total) return;
         any = true;
         html += '<div class="cat"><div class="cat-title">' + cat + '</div>' + sub + '</div>';
+      } else if (cat === 'Наконечники' || cat === 'Концы проводов') {
+        var listLug = all.filter(matchItem);
+        if (!listLug.length) return;
+        any = true;
+        html += paletteSubgroupHtml('cat:' + cat, cat, cat === 'Наконечники' ? '#ffbe6b' : '#7cc4ff', listLug, q);
       } else {
         var list = all.filter(matchItem);
         if (!list.length) return;
@@ -10654,7 +10755,7 @@ if (startBendDraft(w, wpt)) renderAll();
     var html = '';
 
     html += '<div class="wire-current">';
-    html += '<div class="wc-eyebrow">Текущий провод<span class="wc-price">' + fmtN(sec.price, 1) + ' ₽/м</span></div>';
+    html += '<div class="wc-eyebrow">Текущий провод</div>';
     html += '<span class="wc-line" style="background:' + baseHex + '">' + (stripeHex ? '<i style="background:' + stripeHex + '"></i>' : '') + '</span>';
     html += '<div class="wc-title">ПВАМ · ' + gaugeLabel(sec.mm2) + ' · ' + esc(name) + '</div>';
     html += '<div class="wc-sub">Медь · ПВХ · 48 В · −40…+105 °C</div>';
@@ -10663,7 +10764,7 @@ if (startBendDraft(w, wpt)) renderAll();
     html += '<div class="cat"><div class="cat-title">Сечение</div><div class="sec-grid">';
     WIRE_SECTIONS.forEach(function (s) {
       html += '<button class="sec-chip' + (s.mm2 === sec.mm2 ? ' active' : '') + '" data-gauge="' + s.mm2 + '">' +
-        '<b>' + String(s.mm2).replace('.', ',') + '</b><span>мм²</span><em>' + fmtN(s.price, 1) + ' ₽</em></button>';
+        '<b>' + String(s.mm2).replace('.', ',') + '</b><span>мм²</span></button>';
     });
     html += '</div></div>';
 
@@ -10682,27 +10783,21 @@ if (startBendDraft(w, wpt)) renderAll();
     });
     html += '</div><div class="pal-hint">Полоса идёт вдоль всей длины провода. Выберите «без полосы» для одноцветной изоляции.</div></div>';
 
-    /* v1.16.0: маркеры на концах провода */
+    /* v1.17.0: маркеры на концах провода — цвет + порядок; отступы только автоматические */
     html += '<div class="cat"><div class="cat-title">Маркеры на концах</div><div class="wm-colors">';
     WIRE_COLORS.forEach(function (c) {
       html += '<button type="button" class="wm-color' + (c.hex === state.wireMarkerPick ? ' active' : '') + '" data-wm-color="' + esc(c.hex) + '" title="' + esc(c.name) + '" style="background:' + c.hex + '"></button>';
     });
     html += '</div>';
-    html += '<div class="wm-add-row"><span class="wm-lbl">Отступ от края</span>' +
-      '<input id="wmOffset" class="input wm-off" type="number" min="0" max="500" step="1" value="' + esc(String(state.wireMarkerOffset == null ? 20 : state.wireMarkerOffset)) + '" title="Отступ центра маркера от кончика провода, мм">' +
-      '<span class="wm-unit">мм</span>' +
-      '<button type="button" class="btn ghost wm-add" id="wmAdd" title="Добавить маркер на оба конца провода">+ Маркер</button></div>';
+    html += '<button type="button" class="btn ghost wm-add wm-add-wide" id="wmAdd" title="Добавить маркер на оба конца провода (отступы расставляются автоматически)">+ Маркер</button>';
     if (state.wireMarkers.length) {
       html += '<div class="wm-list">' + state.wireMarkers.map(function (m, i) {
         return '<div class="wm-row" data-wm-row="' + i + '"><span class="wm-dot" style="background:' + esc(m.color) + '"></span>' +
-          '<input class="input wm-off wm-row-off" type="number" min="0" max="500" step="1" data-wm-offset="' + i + '" value="' + esc(String(m.offset)) + '" title="Отступ от края, мм">' +
-          '<span class="wm-unit">мм</span>' +
+          '<span class="wm-name">Маркер ' + (i + 1) + '</span>' +
           '<button type="button" class="wm-del" data-wm-del="' + i + '" title="Убрать маркер">×</button></div>';
       }).join('') + '</div>';
     }
-    html += '<div class="pal-hint">Маркер — цветная метка у кончика провода. Он ставится сразу на оба конца (с обеих сторон) с отступом от края в мм по масштабу схемы. Можно добавить несколько маркеров — с разными цветами и отступами (например, 20 и 45 мм).</div></div>';
-
-    html += '<div class="wire-note">Провод ПВАМ, ТУ 16.К19-12-2003: медная жила 5 класса, изоляция ПВХ, 48 В, −40…+105 °C.<br>Цены — прайс snabcable.ru от 13.12.2026, с НДС; минимальный заказ 5 м.</div>';
+    html += '</div>';
     el.innerHTML = html;
   }
 
@@ -10799,14 +10894,8 @@ if (startBendDraft(w, wpt)) renderAll();
       return;
     }
     if (e.target.closest('#wmAdd')) {
-      var wmInp = document.getElementById('wmOffset');
-      var wmOffV = wmInp ? parseFloat(wmInp.value) : state.wireMarkerOffset;
-      if (!isFinite(wmOffV) || wmOffV < 0) wmOffV = 0;
-      if (wmOffV > 500) wmOffV = 500;
-      state.wireMarkerOffset = wmOffV;
-      state.wireMarkers.push({ color: state.wireMarkerPick || '#f9a825', offset: wmOffV });
+      state.wireMarkers.push({ color: state.wireMarkerPick || '#f9a825' });
       saveAppSettings(); renderWireLib();
-      updateWireHint();
       toast('Маркер добавлен на оба конца провода', 'ok');
       return;
     }
@@ -10831,29 +10920,8 @@ if (startBendDraft(w, wpt)) renderAll();
     var mod = e.target.closest('.mod-card');
     if (mod) addModule(mod.dataset.mod);
   });
-  paletteEl.addEventListener('input', function (e) {
-    if (e.target.id === 'wmOffset') {
-      var wvI = parseFloat(e.target.value);
-      state.wireMarkerOffset = isFinite(wvI) ? Math.max(0, Math.min(500, wvI)) : 20;
-    }
-  });
   paletteEl.addEventListener('change', function (e) {
-    if (e.target.id === 'wireColorSelect') { setWireSpec(null, e.target.value); return; }
-    if (e.target.id === 'wmOffset') {
-      var wvC = parseFloat(e.target.value);
-      state.wireMarkerOffset = isFinite(wvC) ? Math.max(0, Math.min(500, wvC)) : 20;
-      return;
-    }
-    var wmOi = e.target.getAttribute && e.target.getAttribute('data-wm-offset');
-    if (wmOi != null) {
-      var wmi = parseInt(wmOi, 10);
-      var wv2 = parseFloat(e.target.value);
-      if (wmi >= 0 && wmi < state.wireMarkers.length && isFinite(wv2)) {
-        state.wireMarkers[wmi].offset = Math.max(0, Math.min(500, wv2));
-        saveAppSettings(); renderWireLib();
-      }
-      return;
-    }
+    if (e.target.id === 'wireColorSelect') setWireSpec(null, e.target.value);
   });
   // drag from palette
   var ghost = $('#ghost');
@@ -11606,20 +11674,17 @@ function renderInspector() {
           '<select class="select wm-insp-color" data-wm-insp-color title="Цвет маркера">' +
             WIRE_COLORS.map(function (c) { return '<option value="' + esc(c.hex) + '">' + esc(c.name) + '</option>'; }).join('') +
           '</select>' +
-          '<input class="input wm-off" type="number" min="0" max="500" step="1" data-wm-insp-offset value="' + esc(String(state.wireMarkerOffset == null ? 20 : state.wireMarkerOffset)) + '" title="Отступ от края, мм">' +
-          '<span class="wm-unit">мм</span>' +
           '<button type="button" class="btn ghost wm-add" data-wm-insp-add title="Добавить маркер на оба конца провода">+ Маркер</button></div>';
         if (ml.length) {
           h += '<div class="wm-list">' + ml.map(function (m, i) {
             return '<div class="wm-row" data-wm-row="' + i + '"><span class="wm-dot" style="background:' + esc(m.color) + '"></span>' +
-              '<input class="input wm-off wm-row-off" type="number" min="0" max="500" step="1" data-wm-insp-edit="' + i + '" value="' + esc(String(m.offset)) + '" title="Отступ от края, мм">' +
-              '<span class="wm-unit">мм</span>' +
+              '<span class="wm-name">Маркер ' + (i + 1) + '</span>' +
               '<button type="button" class="wm-del" data-wm-insp-del="' + i + '" title="Убрать маркер">×</button></div>';
           }).join('') + '</div>';
         } else {
           h += '<div class="pal-hint">Маркеров нет — добавьте цветную метку на оба конца провода.</div>';
         }
-        return h + '<div class="pal-hint">Маркеры ставятся на оба конца провода с отступом от края (мм по масштабу схемы).</div>';
+        return h + '<div class="pal-hint">Маркеры ставятся на оба конца провода; отступы — автоматически: первый от края, следующие — с небольшим зазором друг за другом.</div>';
       })()) +
       section('Действия', '<div class="row3">' +
         button('btn ghost', 'wireOffset0', 'Выровнять') +
@@ -12182,12 +12247,11 @@ function renderInspector() {
       if (wmInsAdd) {
         var kwW = Object.keys(state.sel); var wW = kwW.length === 1 ? wireById(kwW[0]) : null;
         if (wW) {
-          var selC = ins.querySelector('[data-wm-insp-color]'), inpO = ins.querySelector('[data-wm-insp-offset]');
+          var selC = ins.querySelector('[data-wm-insp-color]');
           var ccHex = selC ? selC.value : '#f9a825';
-          var oo = inpO ? parseFloat(inpO.value) : 20; if (!isFinite(oo) || oo < 0) oo = 0; if (oo > 500) oo = 500;
           pushHistory();
           if (!Array.isArray(wW.markers)) wW.markers = [];
-          wW.markers.push({ color: ccHex, offset: oo });
+          wW.markers.push({ color: ccHex });
           projectDirty = true; scheduleAutosave();
           renderCanvas(); renderInspector(); renderStatus();
         }
@@ -12344,18 +12408,6 @@ function renderInspector() {
     if (fbOpt) {
       /* радиус обновляем «мягко» при вводе, чтобы поле не теряло фокус; сводка обновится по change */
       setFormboardOption(fbOpt, t.type === 'checkbox' ? t.checked : t.value, fbOpt === 'radius' && e.type === 'input');
-      return;
-    }
-    var wmEd = t.dataset && t.dataset.wmInspEdit;
-    if (wmEd != null) {
-      if (e.type !== 'change') return;
-      var wmeIdx = parseInt(wmEd, 10);
-      var keysE = Object.keys(state.sel);
-      var wE = keysE.length === 1 ? wireById(keysE[0]) : null;
-      if (wE && Array.isArray(wE.markers) && wmeIdx >= 0 && wmeIdx < wE.markers.length) {
-        var vE = parseFloat(t.value);
-        if (isFinite(vE)) { wE.markers[wmeIdx].offset = Math.max(0, Math.min(500, vE)); projectDirty = true; scheduleAutosave(); renderCanvas(); renderStatus(); }
-      }
       return;
     }
     var p = t.dataset.prop;
@@ -14785,7 +14837,8 @@ function renderInspector() {
       if (!it) return;
       var t = it.getAttribute('data-docs-tab');
       closeDocsMenu();
-      openRightPanel(t);
+      if (t === 'prices') { if (typeof openPriceModal === 'function') openPriceModal(); }
+      else openRightPanel(t);
     });
     document.addEventListener('click', function (e) {
       if (!m || m.hidden) return;
@@ -16071,10 +16124,10 @@ function renderInspector() {
     document.body.classList.toggle('mode-3d', m === '3d');
     document.body.classList.toggle('mode-principal', m === 'principal');
     if (m === 'principal') {
-      document.body.classList.add('left-open');
+      setLeftOpen(true);
       syncPrincipalPageMeta();
     }
-    if (m === 'harness') document.body.classList.add('left-open');
+    if (m === 'harness') setLeftOpen(true);
     state.sel = {};
     state.wireDraft = null;
     state.bendDraft = null;
@@ -16103,18 +16156,12 @@ function renderInspector() {
     updateViewIndicator(true);
     playViewTransition(vDir);
   }
-  $('#btnNew').addEventListener('click', function () { openProjectsModal(true); });
-  $('#btnOpen').addEventListener('click', function () { openProjectsModal(false); });
-  $('#btnSave').addEventListener('click', function () { saveProject(); });
   $('#btnUndo').addEventListener('click', undo);
   $('#btnRedo').addEventListener('click', redo);
   $('#btnZoomIn').addEventListener('click', function () { zoomBy(1.2); });
   $('#btnZoomOut').addEventListener('click', function () { zoomBy(0.83); });
   $('#btnFit').addEventListener('click', fitView);
   $('#zoomVal').addEventListener('click', function () { state.zoom = 1; state.pan = { x: 80, y: 80 }; refreshTransform(); renderStatus(); });
-  $('#btnPng').addEventListener('click', exportPng);
-  $('#btnPdf').addEventListener('click', openExportModal);
-  $('#btnPrint').addEventListener('click', openExportModal);
   $('#btnPaths').addEventListener('click', function () {
     state.showWirePaths = !state.showWirePaths;
     appSettings.showWirePaths = !!state.showWirePaths;
@@ -16125,19 +16172,92 @@ function renderInspector() {
   });
   $('#btnPrincipalAutoWire') && $('#btnPrincipalAutoWire').addEventListener('click', principalAutoConnectWires);
   $('#btnStarter') && $('#btnStarter').addEventListener('click', function () { addModule('power'); });
-  $('#btnLeftToggle').addEventListener('click', function () { document.body.classList.toggle('left-open'); });
-  $('#btnPrincipalDrawer') && $('#btnPrincipalDrawer').addEventListener('click', function () {
-    document.body.classList.toggle('left-open');
-  });
-  $('#btnChecksTop').addEventListener('click', function () {
-    openRightPanel('checks');
-  });
-  $('#btnSpecTop').addEventListener('click', function () {
-    openRightPanel('spec');
-  });
+  /* v1.17.0: главное меню (кнопка-«гамбургер») + запоминание состояния левой панели */
+  var LEFT_OPEN_KEY = 'sportwire.leftPanel.v1';
+  function setLeftOpen(open) {
+    var on = !!open;
+    document.body.classList.toggle('left-open', on);
+    try { localStorage.setItem(LEFT_OPEN_KEY, on ? '1' : '0'); } catch (e) { }
+  }
+  function restoreLeftOpen() {
+    try { if (localStorage.getItem(LEFT_OPEN_KEY) === '1') document.body.classList.add('left-open'); } catch (e) { }
+  }
+  function closeMainMenu() {
+    var m = document.getElementById('mainMenu');
+    if (m) {
+      m.hidden = true;
+      m.querySelectorAll('.mm-sub').forEach(function (x) { x.hidden = true; });
+      m.querySelectorAll('.mm-sub-parent.open').forEach(function (x) { x.classList.remove('open'); x.setAttribute('aria-expanded', 'false'); });
+    }
+    var b = document.getElementById('btnLeftToggle');
+    if (b) b.setAttribute('aria-expanded', 'false');
+  }
+  function openMainMenu() {
+    var m = document.getElementById('mainMenu'), b = document.getElementById('btnLeftToggle');
+    if (!m || !b) return;
+    m.hidden = false;
+    var r = b.getBoundingClientRect();
+    m.style.left = Math.round(Math.max(8, r.left)) + 'px';
+    m.style.top = Math.round(r.bottom + 6) + 'px';
+    b.setAttribute('aria-expanded', 'true');
+    var first = m.querySelector('.mm-item');
+    if (first) { try { first.focus({ preventScroll: true }); } catch (e) { } }
+  }
+  function toggleMainMenu() {
+    var m = document.getElementById('mainMenu');
+    if (m && !m.hidden) closeMainMenu(); else openMainMenu();
+  }
+  function runMainMenuAction(act) {
+    if (act === 'new') openProjectsModal(true);
+    else if (act === 'open') openProjectsModal(false);
+    else if (act === 'save') saveProject();
+    else if (act === 'export-png') exportPng();
+    else if (act === 'export-pdf' || act === 'export-print' || act === 'print') openExportModal();
+    else if (act === 'export-project') exportProjectFile();
+    else if (act === 'import-project') importProjectFile();
+    else if (act === 'import-wires') { var wi = document.getElementById('wlistInput'); if (wi) wi.click(); }
+    else if (act === 'checks') openRightPanel('checks');
+    else if (act === 'spec') openRightPanel('spec');
+    else if (act === 'doc-cutlist') openRightPanel('cutlist');
+    else if (act === 'doc-build') openRightPanel('build');
+    else if (act === 'doc-revs') openRightPanel('revs');
+    else if (act === 'doc-prices') openPriceModal();
+    else if (act === 'settings') openSettingsModal();
+    else if (act === 'profile') openAccountModal();
+  }
+  (function bindMainMenu() {
+    var btn = document.getElementById('btnLeftToggle');
+    var menu = document.getElementById('mainMenu');
+    if (btn) btn.addEventListener('click', function (e) { e.stopPropagation(); toggleMainMenu(); });
+    if (menu) menu.addEventListener('click', function (e) {
+      var subT = e.target.closest ? e.target.closest('[data-mm-sub-toggle]') : null;
+      if (subT) {
+        var sk = subT.getAttribute('data-mm-sub-toggle');
+        var box = menu.querySelector('.mm-sub[data-mm-sub="' + sk + '"]');
+        if (box) { box.hidden = !box.hidden; subT.classList.toggle('open', !box.hidden); subT.setAttribute('aria-expanded', box.hidden ? 'false' : 'true'); }
+        return;
+      }
+      var it = e.target.closest ? e.target.closest('[data-mm]') : null;
+      if (!it) return;
+      var act = it.getAttribute('data-mm');
+      closeMainMenu();
+      runMainMenuAction(act);
+    });
+    document.addEventListener('click', function (e) {
+      if (!menu || menu.hidden) return;
+      if (e.target && e.target.closest && (e.target.closest('#mainMenu') || e.target.closest('#btnLeftToggle'))) return;
+      closeMainMenu();
+    });
+  })();
+  (function bindSideDrawers() {
+    var pd = document.getElementById('btnPrincipalDrawer');
+    if (pd) pd.addEventListener('click', function () { setLeftOpen(!document.body.classList.contains('left-open')); });
+    var sd = document.getElementById('btnSideDrawer');
+    if (sd) sd.addEventListener('click', function () { setLeftOpen(!document.body.classList.contains('left-open')); });
+  })();
   $('#btnBlank').addEventListener('click', function () {
     state.sel = {}; setTool('select'); state.blankHidden = true;
-    document.body.classList.add('left-open');
+    setLeftOpen(true);
     renderEmptyState();
   });
 
@@ -16275,6 +16395,53 @@ function renderInspector() {
     m.style.left = Math.min(Math.max(8, clientX), maxL) + 'px';
     m.style.top = Math.min(Math.max(8, clientY), maxT) + 'px';
   }
+  /* v1.17.0: ПКМ по жгуту — контекстное меню со свойствами и назначением материала (не окно) */
+  function harnessBundleMenuHtml(segId) {
+    var bd = harnessBraidData();
+    var bundle = bd.stats.bundleBySeg[segId];
+    if (!bundle) {
+      return '<div class="ctx-title">Жгут</div>' +
+        '<button data-cm-h="hbraid">Вид расчёта плетения</button>' +
+        '<button data-cm-h="hdel" class="danger">Удалить</button>';
+    }
+    var ends = hBundleEnds(bundle);
+    var pack = braidPackWires(bundle.wires, bd.pitch, bd.alternate);
+    var fitD = pack.outerD || 0;
+    var curMat = bundle.mat || '';
+    var html = '<div class="ctx-title">Жгут ' + bundleIndex(bundle.id) + '</div>';
+    html += '<div class="ctx-kv"><span>От</span><b>' + esc(hBundleEndLabel(bundle, ends.a)) + '</b></div>';
+    html += '<div class="ctx-kv"><span>До</span><b>' + esc(hBundleEndLabel(bundle, ends.b)) + '</b></div>';
+    html += '<div class="ctx-kv"><span>Длина</span><b>' + fmtN(bundle.length, 2) + ' м' + (bundle.lengthManual ? ' · вручную' : '') + '</b></div>';
+    html += '<div class="ctx-kv"><span>Ø пучка</span><b>' + (fitD ? fmtN(fitD, 1) + ' мм' : '—') + '</b></div>';
+    html += '<div class="ctx-kv"><span>Проводов</span><b>' + bundle.count + '</b></div>';
+    html += '<div class="ctx-len-row"><span>Длина вручную, м</span>' +
+      '<input class="input ctx-len-inp" type="number" min="0" step="0.05" data-cm-hlen="' + esc(bundle.id) + '" value="' + (bundle.lengthManual ? esc(String(Math.round(bundle.length * 100) / 100)) : '') + '" placeholder="' + fmtN(bundle.lengthAuto != null ? bundle.lengthAuto : 0, 2) + '" title="Введите длину и нажмите Enter; пусто — авто"></div>';
+    html += '<div class="ctx-title">Материал жгута</div>';
+    if (fitD > 0) {
+      hMatFitList().forEach(function (mid) {
+        var mat = hMatById(mid); if (!mat) return;
+        var f = hMatFit(mid, fitD);
+        var cur = curMat === mid;
+        var stl = HMAT_STYLE[mid];
+        html += '<button type="button" class="ctx-mat' + (cur ? ' active' : '') + (f.ok ? '' : ' no') + '" data-cm-h="hmat" data-mat="' + esc(mid) + '" title="' + esc(f.text) + '">' +
+          '<i class="ctx-mat-dot" style="background:' + (stl ? stl.base : '#666') + '"></i>' +
+          '<span class="ctx-mat-name">' + esc(mat.name) + '</span>' +
+          '<span class="ctx-mat-fit">' + (cur ? '✓ ' : '') + esc(f.short) + '</span></button>';
+      });
+      if (curMat && hMatFitList().indexOf(curMat) < 0) {
+        var cmat = hMatById(curMat);
+        if (cmat) html += '<button type="button" class="ctx-mat active" data-cm-h="hmat" data-mat="' + esc(curMat) + '" title="Текущий материал жгута"><span class="ctx-mat-name">' + esc(cmat.name) + '</span><span class="ctx-mat-fit">✓</span></button>';
+      }
+      html += '<button type="button" class="ctx-mat-clear" data-cm-h="hmat" data-mat=""' + (!curMat ? ' disabled' : '') + '>— Без материала</button>';
+    } else {
+      html += '<div class="ctx-note">В жгуте нет проводов — диаметр пучка не определён.</div>';
+      html += '<button type="button" class="ctx-mat-clear" data-cm-h="hmat" data-mat=""' + (!curMat ? ' disabled' : '') + '>— Без материала</button>';
+    }
+    html += '<div class="ctx-sep"></div>';
+    html += '<button data-cm-h="hbraid">Вид расчёта плетения</button>';
+    html += '<button data-cm-h="hdel" class="danger">Удалить</button>';
+    return html;
+  }
   function wireContextMenuHtml(w) {
     var selWireIds = Object.keys(state.sel).filter(function (k) { return !!wireById(k); });
     var curCol = String(w.color || '').toLowerCase();
@@ -16297,10 +16464,20 @@ function renderInspector() {
       if (isTwistPair(tpa, tpb)) pairBlock = '<div class="ctx-title">Витая пара</div><button data-cm-wire="untwist">Разъединить витую пару</button>';
       else pairBlock = '<div class="ctx-title">Витая пара</div><button data-cm-wire="twist">Указать как витая пара</button>';
     }
+    var mks = Array.isArray(w.markers) ? w.markers : [];
+    var mkPick = state.ctxMarkerPick || '#f9a825';
+    var markerSwatches = WIRE_COLORS.map(function (c) {
+      return '<button type="button" class="swatch' + (mkPick === c.hex ? ' active' : '') + '" data-wm-ctx-color="' + c.hex + '" title="' + esc(c.name) + '" style="background:' + c.hex + '"></button>';
+    }).join('');
+    var markerList = mks.length ? '<div class="ctx-marks">' + mks.map(function (m, i) {
+      return '<span class="ctx-mark" title="Маркер ' + (i + 1) + '"><i style="background:' + esc(m.color) + '"></i><button type="button" data-wm-ctx-del="' + i + '" title="Убрать маркер">×</button></span>';
+    }).join('') + '</div>' : '';
     return '<div class="ctx-title">Цвет провода</div><div class="ctx-swatches">' + swatches + '</div>' +
       '<div class="ctx-title">Цвет полосы</div><div class="ctx-swatches">' + stripeSwatches + '</div>' +
       '<div class="ctx-title">Сечение</div><div class="ctx-gauges">' + gaugeBtns + '</div>' +
       pairBlock +
+      '<div class="ctx-title">Маркеры на концах</div><div class="ctx-swatches ctx-wm-swatches">' + markerSwatches + '</div>' +
+      '<button type="button" data-cm-wire="wm-add">+ Маркер' + (mks.length ? ' (ещё один)' : '') + '</button>' + markerList +
       '<div class="ctx-title">Провод</div><button data-cm-wire="props">Свойства провода</button>';
   }
   function refreshWireCtxMenu() {
@@ -16364,10 +16541,7 @@ function renderInspector() {
         ctxEmptyWorld = null;
         ctxHarnessId = hxCur;
         var mHs = document.getElementById('compMenu');
-        mHs.innerHTML = '<div class="ctx-title">Жгут</div>' +
-          '<button data-cm-h="hprops">Свойства жгута</button>' +
-          '<button data-cm-h="hbraid">Вид расчёта плетения</button>' +
-          '<button data-cm-h="hdel" class="danger">Удалить</button>';
+        mHs.innerHTML = harnessBundleMenuHtml(hxCur);
         showCompMenuAt(e.clientX, e.clientY);
       } else {
         closeHPinout();
@@ -16507,9 +16681,38 @@ function renderInspector() {
       refreshWireCtxMenu();
       return;
     }
+    var wmCtxCol = e.target.closest ? e.target.closest('[data-wm-ctx-color]') : null;
+    if (wmCtxCol) {
+      state.ctxMarkerPick = wmCtxCol.getAttribute('data-wm-ctx-color') || '#f9a825';
+      refreshWireCtxMenu();
+      return;
+    }
+    var wmCtxDel = e.target.closest ? e.target.closest('[data-wm-ctx-del]') : null;
+    if (wmCtxDel) {
+      var wmCtxW = wireById(ctxWireId) || wireById(Object.keys(state.sel)[0]);
+      if (wmCtxW && Array.isArray(wmCtxW.markers)) {
+        var wmCtxI = parseInt(wmCtxDel.getAttribute('data-wm-ctx-del'), 10);
+        if (wmCtxI >= 0 && wmCtxI < wmCtxW.markers.length) {
+          pushHistory(); wmCtxW.markers.splice(wmCtxI, 1); projectDirty = true; scheduleAutosave();
+          renderAll(); refreshWireCtxMenu();
+        }
+      }
+      return;
+    }
     var cmw = e.target.closest ? e.target.closest('[data-cm-wire]') : null;
     if (cmw) {
       var cact = cmw.getAttribute('data-cm-wire');
+      if (cact === 'wm-add') {
+        var wmCtxW2 = wireById(ctxWireId) || wireById(Object.keys(state.sel)[0]);
+        if (wmCtxW2) {
+          pushHistory();
+          if (!Array.isArray(wmCtxW2.markers)) wmCtxW2.markers = [];
+          wmCtxW2.markers.push({ color: state.ctxMarkerPick || '#f9a825' });
+          projectDirty = true; scheduleAutosave();
+          renderAll(); refreshWireCtxMenu();
+        }
+        return;
+      }
       if (cact === 'twist' || cact === 'untwist') {
         var tkeys = Object.keys(state.sel).filter(function (k) { return !!wireById(k); });
         if (tkeys.length === 2) {
@@ -16568,6 +16771,17 @@ var cmh = e.target.closest ? e.target.closest('[data-cm-h]') : null;
           renderHarness();
           openRightPanel('props');
         }
+      } else if (hact === 'hmat') {
+        if (hid) {
+          var hmatId = cmh.getAttribute('data-mat') || '';
+          pushHistory();
+          hApplyBundleMat(hid, hmatId);
+          projectDirty = true; scheduleAutosave();
+          renderAll();
+          var mmn = document.getElementById('compMenu');
+          if (mmn && !mmn.hidden) mmn.innerHTML = harnessBundleMenuHtml(hid);
+        }
+        return;
       } else if (hact === 'hbraid') {
         closeCompMenu();
         openBraidModal();
@@ -16627,6 +16841,24 @@ var cmh = e.target.closest ? e.target.closest('[data-cm-h]') : null;
     }
     closeCompMenu();
   });
+  document.addEventListener('change', function (e) {
+    var hl = e.target.closest ? e.target.closest('[data-cm-hlen]') : null;
+    if (!hl) return;
+    var hlSeg = hl.getAttribute('data-cm-hlen');
+    var hlV = parseFloat(hl.value);
+    pushHistory();
+    hApplyBundleLen(hlSeg, isFinite(hlV) && hlV > 0 ? hlV : 0);
+    projectDirty = true; scheduleAutosave();
+    renderAll();
+    var mHl = document.getElementById('compMenu');
+    if (mHl && !mHl.hidden && ctxHarnessId) mHl.innerHTML = harnessBundleMenuHtml(ctxHarnessId);
+  });
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Enter' && e.target && e.target.getAttribute && e.target.getAttribute('data-cm-hlen')) {
+      e.preventDefault();
+      e.target.blur();
+    }
+  }, true);
   document.getElementById('compPhoto').addEventListener('change', function () {
     var f = this.files && this.files[0];
     var c = this.dataset.cid ? compById(this.dataset.cid) : null;
@@ -16687,6 +16919,11 @@ var cmh = e.target.closest ? e.target.closest('[data-cm-h]') : null;
       if (e.key === 'Escape') { closeBraidModal(); e.preventDefault(); }
       return;
     }
+    var wnEsc = document.getElementById('whatsNewModal');
+    if (wnEsc && !wnEsc.hidden) {
+      if (e.key === 'Escape') { closeWhatsNew(); e.preventDefault(); }
+      return;
+    }
     var stModal = document.getElementById('settingsModal');
     if (stModal && !stModal.hidden) {
       if (e.key === 'Escape') { closeSettingsModal(); e.preventDefault(); }
@@ -16716,12 +16953,14 @@ var cmh = e.target.closest ? e.target.closest('[data-cm-h]') : null;
     if (mod && letter === 'y') { redo(); e.preventDefault(); return; }
     if (mod && letter === 's') { saveProject(); e.preventDefault(); return; }
     if (mod && letter === 'o') { openProjectsModal(false); e.preventDefault(); return; }
-    if (mod && letter === 'n') { $('#btnNew').click(); e.preventDefault(); return; }
+    if (mod && letter === 'n') { openProjectsModal(true); e.preventDefault(); return; }
     if (mod && letter === 'p') { openExportModal(); e.preventDefault(); return; }
     if (mod && letter === 'd') { duplicateSelection(); e.preventDefault(); return; }
     if (mod && letter === 'a') { state.sel = {}; project.components.forEach(function (c) { state.sel[c.id] = true; }); renderCanvas(); renderInspector(); e.preventDefault(); return; }
     if (e.key === 'Delete' || e.key === 'Backspace') { deleteSelection(); e.preventDefault(); return; }
     if (e.key === 'Escape') {
+      var mmEsc = document.getElementById('mainMenu');
+      if (mmEsc && !mmEsc.hidden) { closeMainMenu(); return; }
       if (state.hPinoutId) { closeHPinout(); return; }
       if (state.viewMode === 'principal' && state.principalDraft) {
         state.principalDraft = null;
@@ -18499,6 +18738,70 @@ var cmh = e.target.closest ? e.target.closest('[data-cm-h]') : null;
     }
   })();
 
+  /* История версий для окна «Что нового» — сгенерировано из CHANGELOG.md (v1.17.0) */
+  var APP_CHANGELOG_MD = "# История изменений SportWire Studio\n\nНомер версии в приложении (`APP_VERSION` в `app/js/app.js`) всегда совпадает с тегом релиза на GitHub (`vX.Y.Z`).\nРабочая версия меняется по команде владельца проекта; публикация — отдельной командой.\n\n## [1.17.0] — 2026-12-23\n\n**Крупное обновление интерфейса: главное меню, сворачиваемая левая панель, переименование контактов на канве, маркеры в ПКМ-меню, «Что нового» и другое (8 пунктов).**\n\n- **Переименование контакта на канве** — двойной клик по названию контакта в таблице компонента превращает подпись в поле ввода на месте (без окон и диалогов): Enter или клик мимо — сохранить, Esc — отменить, пусто — имя по умолчанию из библиотеки. Работает для панельных компонентов и face-карточек; имя меняется у экземпляра компонента и сразу обновляется на канве, в распиновке, подсказках, нарезке и отчётах.\n- **Маркеры в ПКМ-меню провода** — в контекстном меню провода появился раздел «Маркеры на концах»: палитра из 12 цветов, кнопка «+ Маркер» и список маркеров провода с «×». Ручные поля отступа убраны везде (меню, «Свойства», вкладка «Провода»): отступы считаются автоматически — первый маркер с небольшим отступом от края, каждый следующий сразу за предыдущим с небольшим зазором; маркеры не накладываются.\n- **Вкладка «Провода»** — убраны ценник «… ₽/м» в шапке «Текущего провода», цены на плашках сечений, текст-подсказка про маркеры и нижний текст про ПВАМ/цены. В меню «Документация» добавлен пункт «Цены», открывающий окно «Цены и наценка».\n- **«Компоненты»** — разделы «Наконечники» и «Концы проводов» стали сворачиваемыми группами (заголовок с шевроном и счётчиком; состояние запоминается, при поиске раскрыты).\n- **«Жгуты» → «Материалы жгута»** — вкладка «Все» убрана; категории «Термоусадка», «Гофра», «Обмотка» показаны сворачиваемыми строками-группами; поиск идёт по всем категориям.\n- **ПКМ по жгуту в «Жгутах»** — контекстное меню (не окно) сразу показывает свойства жгута (От, До, Длина, Ø пучка, Проводов), поле ручной длины, список материалов с отметкой текущего (клик назначает материал), «— Без материала», «Вид расчёта плетения» и «Удалить».\n- **Левая панель и главное меню** — в «Схеме», «Жгутах» и «3D» левая панель скрывается кнопкой-«язычком» (как в «Принципиальной схеме»), состояние запоминается. Кнопка с тремя полосками открывает главное меню: **Проект** (Создание, Открытие, Сохранение проекта), **Обмен** (Экспорт: PNG, PDF, Печать, файл проекта .swproj; Импорт: файл проекта, список проводов), **Отчёты** (Проверки, Спецификация, Документация: Нарезка/Сборка/Ревизии/Цены, Печать), **Приложение** (Настройки, Профиль) — с иконками, горячими клавишами, разделителями и отступами. Переехавшие в меню кнопки из шапки убраны; остались виды, ИИ-помощник, «Плетение», отмена/повтор, тема и зум.\n- **«Что нового»** — двойной клик по строке версии в окне «Настройки» открывает окно «Что нового»: подробное описание текущей версии и полная история версий из CHANGELOG.md (вшита в приложение); окно прокручивается, закрывается по Esc, крестику, клику мимо и кнопке «Закрыть».\n- Тесты: **320** браузерных + 38 Node. Добавлены проверки всех 8 пунктов (переименование контакта, авто-отступы и ПКМ-маркеры, «Цены» и отсутствие цен/текстов, сворачиваемые «Наконечники»/«Концы проводов», категории материалов жгута, ПКМ-меню жгута с назначением материала и длиной, язычок левой панели, главное меню и удалённые кнопки шапки, «Что нового» с историей версий); старые проверки обновлены под новое меню.\n\n## [1.16.0] — 2026-12-23\n\n**Маркеры на концах проводов — цветные «бирки» с отступом от края, на обоих концах, можно несколько.**\n\n- Во вкладке **«Провода»** появился блок **«Маркеры на концах»**: палитра из 12 цветов, поле **«Отступ от края»** (мм) и кнопка **«+ Маркер»**. Маркер рисуется на **обоих концах** провода (с обеих сторон) цветной поперечной меткой; отступ считается от кончика провода в миллиметрах по масштабу схемы (по умолчанию 5 мм/px → 20 мм = 4 px), маркер не наезжает на самый кончик.\n- Можно добавить **несколько маркеров** — с разными цветами и отступами (например, 20 и 45 мм). В списке под палитрой у каждого маркера — цветная точка, редактируемое поле отступа и «×» для удаления. Набор текущего провода сохраняется в настройках (`sportwire.settings.v1` → `wireMarkers`) и применяется к новым проводам (рисование, ответвление, авто-проводка, импорт, MCP `add_wire`).\n- У **выбранного провода** маркеры редактируются в «Свойствах» → секция **«Маркеры на концах»**: добавить (цвет + отступ), изменить отступ, удалить. Маркеры видны в «Схеме» и в печати/PDF; в «Жгутах», 3D и «Принципиальной схеме» не показываются.\n- MCP: `add_wire` принимает `markers: [{color, offset}]` (по умолчанию — текущий набор), `update_wire` — `markers`.\n- Тесты: +14 проверок (блок в «Проводах»; добавление 1-го и 2-го маркеров; список и сохранение в localStorage; маркеры на нарисованном проводе; 4 метки на 2 концах; цвета 2+2; отступы 20 мм → 4 px и 45 мм → 9 px; секция в «Свойствах»; добавление/удаление маркера у существующего провода; правка отступа в списке; удаление из списка) — всего **282** браузерных + 38 Node.\n\n## [1.15.0] — 2026-12-23\n\n**Выделение компонента на принципиальной схеме — белое вместо оранжевого.**\n\n- При клике по компоненту (блоку) на листе **«Принципиальной схемы»** его рамка, пунктирная рамка блока-«земли» и 4 маркера изменения размера теперь **белые** (`#ffffff`) вместо оранжевых (`#ff7a1a`). Выделение остаётся заметным за счёт тени; постоянная акцентная точка в углу блока не менялась.\n- Выделение в «Схеме», «Жгутах» и 3D-виде не менялось (белое в тёмной теме, тёмное в светлой).\n- Тесты: +4 проверки (компонент добавлен на лист принципиальной схемы; клик выделяет его белой рамкой `rgb(255, 255, 255)`; 4 белых маркера размера; в выделенном блоке нет `#ff7a1a`/`rgb(255,122,26)`, кроме постоянной акцентной точки) — всего **268** браузерных + 38 Node.\n\n## [1.14.0] — 2026-12-23\n\n**Поиск во вкладке «Устройства» — по названию, назначению и разъёму.**\n\n- Во вкладке **«Устройства»** снова показана строка поиска (подсказка «Поиск устройства…»): она фильтрует встроенные устройства (PDM30, G4X Fury) и свои — по названию, назначению и разъёму/типу разъёма. Например, «мотор» находит все устройства назначения «Мотор», «pdm» — PDM30, «gt150» — устройства с разъёмом GT150.35-3S-6.\n- Группы назначений с найденными устройствами остаются; при поиске даже свёрнутые группы раскрываются автоматически, а при отсутствии совпадений показывается «Ничего не найдено по запросу …». Очистка поиска возвращает все группы. При переходе на «Компоненты» подсказка снова «Поиск компонента».\n- Тесты: +7 проверок поиска (видимость строки и подсказка; фильтр по назначению «мотор»; по встроенному «pdm»; «Ничего не найдено»; возврат всех групп после очистки; авто-раскрытие свёрнутой группы при поиске; сброс подсказки на «Компонентах») — всего **264** браузерных + 38 Node. В `tests/run-production-e2e.ps1` виртуальный бюджет увеличен с 20 до 45 с — прогон подрос.\n\n## [1.13.0] — 2026-12-23\n\n**Свои устройства: «Фракция» → «Назначение», группы-«вкладки» по назначению, компактные иллюстрации.**\n\n- Понятие «Фракция» заменено на **«Назначение»** во всех местах: поле в окне «Создать / Изменить устройство», подзаголовок окна, свойства компонента, подсказки. Внутреннее поле данных (`fraction`) сохранено — старые устройства и проекты открываются без изменений.\n- В окне создания/изменения устройства поле **«Назначение»** дополнено **чипами существующих назначений** (из своих устройств и компонентов на схеме): клик подставляет значение. Можно ввести новое назначение — после сохранения оно становится группой в «Устройствах». Список назначений также доступен в выпадающем `datalist` поля.\n- Во вкладке **«Устройства»** свои устройства сгруппированы **по назначению** — сворачиваемые группы-«вкладки» с шевроном и счётчиком (как разделы в «Компонентах»): клик скрывает/раскрывает строки, состояние запоминается; встроенные PDM30 / G4X Fury — в группе «Встроенные».\n- **Иллюстрации устройств компактнее**: карточка — горизонтальная строка, миниатюра 56×44 слева (фото — `contain`, SVG — вписаны), название и разъём справа. Названия переносятся, а не обрезаются.\n- Тесты: +9 проверок и обновлены старые (термин «Назначение» в свойствах, группа «Мотор» у устройства; в «Устройствах» нет «Фракции»; группы с шевроном/счётчиком; сворачивание и разворачивание; миниатюра ≤ 60×50; модалка — «Назначение», чипы, подстановка, новое назначение «Питание» становится группой) — всего **257** браузерных + 38 Node, все pass.\n\n## [1.12.0] — 2026-12-23\n\n**«Нарезка», «Сборка» и «Ревизии» вынесены из вкладок правой панели в кнопку «Документы» рядом с PNG / PDF / печатью.**\n\n- В правой панели остались вкладки **«Свойства», «Проверки», «Спецификация»**.\n- Справа вверху, рядом с кнопками **PNG**, **PDF** и **печатью**, добавлена кнопка **«Документы ▾»**: открывает меню с пунктами **«Нарезка»** (лист нарезки проводов), **«Сборка»** (чек-лист сборки) и **«Ревизии»** (снимки и откат проекта). Пункт открывает соответствующую правую панель — как раньше вкладка; кнопка подсвечивается, пока открыт один из этих разделов.\n- Меню позиционируется под кнопкой (не обрезается верхней панелью), закрывается по Esc и клику мимо. Прямые кнопки «Проверки» и «Спецификация» в верхней панели работают как раньше и снимают подсветку «Документов».\n- Тесты: +9 проверок (в правой панели только props/checks/spec; кнопка «Документы» в группе PNG/PDF/печать; скрытое меню и его 3 пункта; открытие меню; «Нарезка», «Сборка», «Ревизии» через меню; возврат на «Свойства»; закрытие по Esc) — всего **248** браузерных + 38 Node, все pass.\n\n## [1.11.1] — 2026-12-23\n\n**Исправлено: черновик провода при трассировке теперь показывается выбранным цветом, сечением и полосой.**\n\n- Раньше «резиновая» линия, которая тянется от контакта при трассировке, всегда была оранжевой (`#ff7a1a`) и фиксированной толщины 2 px. Из-за этого казалось, что новый провод каждый раз «другого цвета», а сечение не меняется — хотя после завершения провод получал выбранные цвет и сечение.\n- Теперь черновик рисуется цветом «Текущего провода» (`state.wireColor`), толщиной по выбранному сечению (`strokeFor`: 0,5 → 1,6 … 2,5 → 2,9 … 25 → 7 px) и с полосой второго цвета (`color2`), оставаясь пунктирным. В светлой теме — двойная инверсия, как у настоящих проводов. На принципиальной схеме черновик связи и раньше окрашивался по цвету провода-кандидата.\n- Тесты: +3 проверки (цвет/толщина черновика, полоса у черновика, итоговый провод после завершения) — всего **239** браузерных + 38 Node, все pass.\n\n## [1.11.0] — 2026-12-23\n\n**Каталог: серии сворачиваются и разворачиваются, у каждого разъёма — мини-иллюстрация.**\n\n- Заголовки серий в каталоге («DT», «DTM», «DTP», «SUPERSEAL», «TE / Corsa» и др.) стали кнопками-«вкладками» с шевроном и счётчиком: клик сворачивает/разворачивает список разъёмов серии (`aria-expanded`, подсказка «Свернуть / Развернуть», стрелка поворачивается). Свёрнутость запоминается на сеанс; при поиске группы автоматически раскрываются.\n- В каждой строке каталога слева — маленькая иллюстрация разъёма (78×56, скруглённая рамка): те же изображения, что в палитре — цветные 3D-превью для TE / Corsa (25 из 26) и векторные виды для DT/DTM/DTP/SUPERSEAL/PDM/Fury и своих разъёмов; у 1813039-1 — векторный вид сверху. Колонка названия/характеристик и кнопка «Добавить на схему» сохранены.\n- Тесты: +7 проверок (серии — кнопки с шевроном и счётчиком, иллюстрация у каждой строки, 3D-превью DL040-20S / вектор 1813039-1, сворачивание и разворачивание TE / Corsa, поиск) — всего **236** браузерных + 38 Node, все pass.\n\n## [1.10.0] — 2026-12-23\n\n**Два режима мыши: W — подключение проводов, V — выбор и перемещение.**\n\n- **W (провода)** — работают только провода и контакты. Клик по контакту начинает провод, клик по второму контакту завершает; клик по проводу выделяет/сдвигает, двойной клик — излом, ручки изломов тянутся. На принципиальной схеме: создание связей от края блока к краю другого блока/перехода, перепривязка связи маркером-«пином» вдоль края, сдвиг связей и изломы. На жгутах: клик по узлу → клик по второму узлу/участку добавляет участок жгута (ветвление). **Компоненты, блоки и узлы жгута в W не двигаются**; в 3D W отключает перетаскивание компонентов (остаётся обзор).\n- **V (выбор)** — компоненты, блоки принципиальной схемы и узлы жгута выделяются и перетаскиваются во всех вкладках; провода/связи можно сдвигать, делать изломы и тянуть свободный конец. **Трассировка отключена**: клик по контакту не начинает провод; **перепривязка к контактам недоступна** (клик по маркеру связи идёт как выделение/перетаскивание блока). Маркеры привязки связи на листе в V не тянутся.\n- Переключение — клавишами **W** / **V** (по коду клавиши, работает в русской раскладке: Ц / М) или кликом по индикатору в статус-баре (`V · выбор` / `W · провода`). В режиме W видна подсказка проводов, курсор на канве — перекрестие. Смена режима отменяет незавершённые черновики (провод/связь/жгут).\n- Тесты: +9 проверок (режим по умолчанию, горячие клавиши и индикатор, W: компонент не двигается + провод создаётся кликами по контактам, V: компонент двигается, клик по контакту не начинает провод, сдвиг провода, излом двойным кликом) — всего **229** браузерных + 38 Node, все pass. Дополнительно проверено сценариями: принципиальная схема (движение блока, создание связи, перепривязка, излом) и жгуты (перетаскивание узла, создание участка).\n\n## [1.9.0] — 2026-12-23\n\n**Распиновка крупнее и непрозрачная, выделение — белое/чёрное, палитра TE / Corsa — по числу контактов.**\n\n- **Распиновка** (векторные контуры из 3D-модели):\n  - у всех 26 встроенных разъёмов появилась непрозрачная заливка силуэта (`vec.pinout.outer` — замкнутый контур по силуэту модели); раньше заливки не было почти ни у кого, и распиновка «просвечивала» фоном;\n  - контуры толще: внешний `4.0` (было `2.2`), внутренние `2.5` (было `1.45`, без полупрозрачности), контакты `2.6` (было `2.0`);\n  - в «Свойствах» блок распиновки растянут на всю ширину панели (+~9 %), на канве иллюстрация распиновки увеличена (0.55 → 0.68) и больше не залезает под карточку разъёма (исправлена обрезка высоты у высоких разъёмов вроде DL040-20S).\n- **Выделение и подсветка** (выбранные компоненты, провода, контакты, элементы жгута, 3D-объекты; наведение на контакт/провод): вместо оранжевого — **белое** в тёмной теме; в светлой теме автоматически инвертируется в **чёрное**. На листе принципиальной схемы (белая бумага) выделение тёмное в обеих темах. Оранжевый акцент интерфейса (вкладки, кнопки) сохранён.\n- **Палитра «Компоненты»**: общий заголовок «TE / CORSA» убран; встроенные разъёмы разложены по сворачиваемым группам-«вкладкам» по числу контактов: **2 конт.** (9), **3 конт.** (2), **4 конт.** (3), **5 конт.** (2), **6 конт.** (4), **16 конт.** (1), **20 конт.** (1), **31 конт.** (1), **34 конт.** (1), **35 конт.** (2) — всего 26. В каталоге серия «TE / Corsa» сохранена.\n- Тесты: +8 проверок (силуэты `outer` у 26, заливка/толщина/ширина распиновки, белое выделение и инверсия в светлой теме, 10 групп по числу контактов) — всего **220** браузерных + 38 Node, все pass.\n\n## [1.8.0] — 2026-12-23\n\n**3D-превью разъёмов TE / CORSA в палитре раскрашены по фото.**\n\n- Раньше рендеры были однотонными серыми; теперь у 25 разъёмов цвета, как на фото Corsa: корпус, лицевая вставка и уплотнитель. Например: TRAPEZ-5S-B — чёрный корпус и синяя вставка; MT-2S-3 / MT-2S-4 / MT-6S-3 — серый корпус, светлая вставка, оранжево-красный уплотнитель; K250-6S — светло-зелёный; SS15-4S — красная вставка и жёлтый уплотнитель; ESJ-2S — жёлтая вставка; GT150.35-3S-6 — белая вставка и фиолетовый уплотнитель; KOM1.1A-2S-1 — чёрный корпус и оранжевый уплотнитель; MP150P-3S — чёрный корпус и фиолетовый уплотнитель; DL040-20S — серый корпус и белая вставка; GET.64-6S-B — оливково-серый; TE.IR.MICRO-1A — серо-фиолетовый; MLC — белые/светло-серые; и т. д.\n- Раскраска — по геометрии: зоны определяются глубиной вдоль оси разъёма и радиусом от центра (вставка / уплотнитель / корпус), цвета взяты с фото Corsa (в STEP-моделях цвета почти белые/служебные и для этого не годятся). Светотень и блики сохранены; PNG 300×210 с прозрачным фоном — как и раньше.\n- Обновлены `isoImg` в `BUILTIN_CONNECTOR_RECORDS` (`app/js/lib.js`) и PNG в `connector-3d-previews\\`. В светлой теме цветные превью инвертируются обратно и выглядят корректно.\n- 1813039-1 без 3D-модели — остаётся векторный вид сверху (без изменений).\n- Тесты: +4 проверки насыщенности превью (K250-6S и SS15-4S — цветные, DL040-20S — серый, isoImg у всех 25) — всего **212** браузерных + 38 Node, все pass.\n\n## [1.7.0] — 2026-12-23\n\n**Светлая и тёмная темы интерфейса.**\n\n- В верхней панели — кнопка переключения темы (☀ / ☾); в «Настройки приложения» → «Оформление» → «Тема интерфейса» (Тёмная / Светлая). Выбор сохраняется в `localStorage` (`sportwire.settings.v1`, поле `theme`) и восстанавливается при запуске без «мигания» тёмной темы (ранний inline-скрипт в `<head>`); «Сбросить настройки» возвращает тёмную тему.\n- `SW.setTheme('light' | 'dark')` — программное переключение темы (для тестов и автоматизации).\n- Светлая тема: палитра инвертируется CSS-фильтром `invert(1) hue-rotate(180deg)` на `body`, поэтому перекрашивается весь интерфейс — панели, модальные окна, SVG-канва, 3D-вид, меню, тосты, поля. Фото, значки и 3D-превью (`img`, `svg image`) инвертируются обратно и остаются в оригинальных цветах. Переменные темы заданы «до-фильтровыми» значениями, чтобы после инверсии получилась задуманная светлая палитра (фон `#f4f6f9`, панели `#fff`, текст `#1a2430`).\n- На «Схеме» сохранены настоящие цвета проводов (слой проводов инвертируется дважды), в «Принципиальной схеме» — белый лист А4 (двойная инверсия доски). Печать, PDF и экспорт PNG идут без фильтра.\n- Тесты: +9 проверок темы — всего **208** браузерных + 38 Node, все pass.\n\n## [1.6.1] — 2026-12-23\n\nИсправлена ориентация 3D-превью в палитре TE / CORSA (вид с лицевой стороны вместо тыльной).\n\n- **TRAPEZ-5S-B, KOM1.1A-2S-1, MT-2S-3, MT-2S-4, DL040-20S, TS090-2S-6** — камера развёрнута на 180° вокруг вертикальной оси: теперь показывается передняя (распиновочная) часть разъёма, а не тыльная (со стороны ввода проводов).\n- **GT150.35-3S-6** — превью повёрнуто на 180° в плоскости кадра (было вверх ногами).\n- **MT-6S-3** — в присланном списке не было, но на превью также была тыльная сторона (видны круглые гнёзда под уплотнители вместо 6 квадратных гнёзд, как на фото) — тоже развёрнут на переднюю.\n- Векторные распиновки и вид сверху (`vec.pinout`, `vec.top`), а также остальные 17 3D-превью не менялись. Обновлены `isoImg` в `BUILTIN_CONNECTOR_RECORDS` и PNG в `connector-3d-previews\\`.\n- Версия поднята до 1.6.1. Тесты без изменений: **199** браузерных + 38 Node, все pass.\n\n## [1.6.0] — 2026-12-23\n\n**В палитре «TE / CORSA» вместо вида сверху — 3D-модель разъёма под углом.**\n\n- У 25 из 26 встроенных разъёмов TE / Corsa плитка в группе «TE / CORSA» (вкладка «Компоненты») теперь показывает объёмный рендер 3D-модели под углом (распиновочная сторона + глубина корпуса) вместо плоского векторного «вида сверху». Рендеры — PNG 300×210 (data-URI, поле `isoImg` в записях `BUILTIN_CONNECTOR_RECORDS`, `app/js/lib.js`); `aiModelDefFromRec` отдаёт их в `def.paletteIllo`.\n- Векторные «распиновка» и «вид сверху» (`vec.pinout`, `vec.top`) сохранены без изменений — они по-прежнему используются в свойствах, жгутах, печати и на схеме.\n- 3D-модели: 11 STEP, уже лежавших в «Скачанные фишки» + 12 STEP `c-*-3d.stp`, скачанных с Corsa (GET.64-6S-B, BD-16S, MQS-6S-A, MLC025/040III-31S/-34S/-35S-A/-35S-B, SS15-4S, TE.IR.MICRO-1A, ESJ-2S, JPTA-2S, TE187-2S) + 2 TE IGS (282762-1, 2050052-2; сохранены как STEP `.stp`). Модели лежат в `E:\\Работа с 3D\\3D Procject\\Разъемы для Sprtwier\\Скачанные фишки`.\n- Ориентация камеры для каждого разъёма подобрана автоматически: проекция HLR сверяется с его распиновкой (совпадение силуэта и внутренних кромок), поэтому 3D-вид развёрнут так же, как распиновка (1.5.1).\n- Исключение: **1813039-1** — 3D-модель для него найти не удалось (TE CAD отдаёт 403; в папке модели не было), его плитка остаётся векторным «видом сверху».\n- Тесты: +7 проверок — всего **199** браузерных + 38 Node, все pass.\n\n## [1.5.1] — 2026-12-22\n\nИсправлена ориентация новых разъёмов: **DL040-20S** и **GT150.35-3S-6** были перевёрнуты на 180° и в распиновке, и в виде сверху.\n\n- **DL040-20S** (item 856, `6189-0714.stp`): распиновка и вид сверху пересобраны из STEP в правильной ориентации; контакт 1 — в левом верхнем гнезде, 20 — в правом нижнем; нумерация по строкам сверху вниз, слева направо (1–4, 5–8, … 17–20). Размеры те же: pinout 900×913, top 240×181, 152/169 контуров.\n- **GT150.35-3S-6** (item 1128, `15397149_3D_STP.stp`): тоже перевёрнут по STEP; контакт 1 — сверху по центру, 2 и 3 — ниже (2 слева, 3 справа); pinout 900×1172, top 240×398.\n- Обновлены и файлы в папке «Скачанные фишки»: `DXF\\6189-0714.dxf`, `DXF\\15397149_3D_STP.dxf` и `DWG\\*.dwg` (r2010) перегенерированы из STEP с той же ориентацией, что и вид в приложении.\n- Встроенные данные (`BUILTIN_CONNECTOR_RECORDS` в `app/js/lib.js`) обновлены; версия поднята до 1.5.1. Тесты: +5 проверок ориентации — всего **192** браузерных + 38 Node, все pass.\n\n## [1.5.0] — 2026-12-22\n\nИтоговый релиз линейки 1.4–1.5. **Библиотека точных разъёмов TE / Corsa — штатная часть приложения**: 26 разъёмов с векторными контурами «распиновка» и «вид сверху» вшиты в код, а не хранятся в пользовательской библиотеке.\n\n### Встроенная библиотека разъёмов (26 + «Дополнительный PDM»)\n- **Данные в коде**: `BUILTIN_CONNECTOR_RECORDS` в `app/js/lib.js`; регистрация — `registerBuiltinConnectors()` в `app/js/app.js` при старте, до загрузки пользовательской библиотеки. Разъёмы доступны на любом ПК, в веб-версии и в новом профиле без `custom-types.json`.\n  - TE: `282762-1`, `1813039-1`, `2050052-2`.\n  - Corsa/TE: `GET.64-6S-B`, `BD-16S`, `MQS-6S-A`, `SS15-4S`, `ESJ-2S`, `JPTA-2S`, `TE187-2S`, `TE.IR.MICRO-1A`, `MLC025/040III-31S`, `-34S`, `-35S-A`, `-35S-B`.\n  - Corsa: `MT-2S-4`, `MP150P-3S`, `MT-6S-3`, `MT-2S-3`, `TS090-2S-6`, `TRAPEZ-5S-B`, `GT150-2S-2`, `K250-6S`, `KOM1.1A-2S-1`, `GT150.35-3S-6` (item 1128, 3 конт., STEP 15397149), `DL040-20S` (item 856, 20 конт., STEP 6189-0714).\n  - «Дополнительный PDM» (68 конт., раздел «Управление») — тоже встроен.\n- **Палитра**: группа **«TE / CORSA»** (26) в разделе «Соединитель»; у встроенных разъёмов нет кнопок ✎ и ×. Пользовательские разъёмы по-прежнему живут в «Свои соединители» и в `custom-types.json`.\n- **Каталог и MCP**: серия «TE / Corsa», `custom: false`; id (`custom_*`) сохранены — старые проекты открываются без изменений. В `custom-types.json` встроенные разъёмы не пишутся.\n- **Контуры**: только видимые кромки (HLR из STEP → DXF, мм 1:1); у каждого разъёма отдельные «распиновка — лицевая сторона» и «вид сверху — для жгутов»; контакты расставлены по гнёздам, нумерация — по корпусу/чертежу (GT150.35 — 1–3, DL040 — 20 гнёзд с нумерацией сверху вниз, слева направо).\n\n### Переименование и свои устройства (из 1.4.0)\n- **Переименовать компонент** — кнопка «✎ Переименовать…» в свойствах: обозначение (ref) и наименование (name), без влияния на другие экземпляры.\n- **Переименовать свой тип** — ✎ на плитке в «Свои соединители»: название типа в палитре/каталоге и у экземпляров.\n- **Свои устройства** — вкладка «Устройства» → «+ Создать устройство»: название, фракция, фото, разъём; карточки в «Своих устройствах», редактирование/удаление, хранение в `custom-devices.json`. Клик или перетаскивание добавляет компонент с именем, фото и фракцией.\n\n### Прочее\n- 1.4.1 — промежуточный релиз с тем же составом встроенной библиотеки; 1.5.0 закрепляет её как штатную часть приложения.\n- **Тесты**: 187 браузерных проверок + 38 Node-тестов материалов жгутов — все pass.\n\n## [1.4.1] — 2026-12-22\n\nТочные разъёмы TE / Corsa стали **встроенной частью приложения**, а не пользовательской библиотекой.\n\n- **26 разъёмов TE / Corsa в коде**: данные (`BUILTIN_CONNECTOR_RECORDS` в `app/js/lib.js`) регистрируются при старте (`registerBuiltinConnectors()` в `app/js/app.js`) до загрузки пользовательской библиотеки, поэтому доступны на любом ПК, в веб-версии и в новом профиле без `custom-types.json`.\n  - TE: `282762-1`, `1813039-1`, `2050052-2`.\n  - Corsa/TE: `GET.64-6S-B`, `BD-16S`, `MQS-6S-A`, `SS15-4S`, `ESJ-2S`, `JPTA-2S`, `TE187-2S`, `TE.IR.MICRO-1A`, `MLC025/040III-31S`, `-34S`, `-35S-A`, `-35S-B`.\n  - Corsa: `MT-2S-4`, `MP150P-3S`, `MT-6S-3`, `MT-2S-3`, `TS090-2S-6`, `TRAPEZ-5S-B`, `GT150-2S-2`, `K250-6S`, `KOM1.1A-2S-1`.\n  - Новые в 1.4.1: `GT150.35-3S-6` (item 1128, 3 конт., STEP 15397149) и `DL040-20S` (item 856, 20 конт., STEP 6189-0714) — контуры из DXF (HLR, только видимые кромки), нумерация по корпусу/чертежу.\n  - Вместе с ними встроен и «Дополнительный PDM» (68 конт., управление) — он больше не считается пользовательским.\n- **Палитра**: новая группа **«TE / CORSA»** (26 разъёмов) в разделе «Соединитель»; свои (пользовательские) разъёмы по-прежнему попадают в «Свои соединители». У встроенных разъёмов нет кнопок ✎ и × — их нельзя переименовать или удалить как пользовательские; id (`custom_*`) сохранены, поэтому старые проекты открываются без изменений.\n- **Каталог**: встроенные разъёмы показываются с серией «TE / Corsa» и признаком `custom: false`; MCP-инструмент `list_catalog` возвращает их так же.\n- **Хранилище**: встроенные разъёмы не записываются в `custom-types.json`; файл теперь пуст (`[]`) — данные приходят из кода. Резервная копия прежнего файла лежит в рабочей папке (`backup-before-builtin-connectors/custom-types.json.bak`). Свои устройства (`custom-devices.json`) остались пользовательскими.\n- **Тесты**: +6 браузерных проверок (26 встроенных, отсутствие `custom`, группа «TE / CORSA», отсутствие ✎/×, добавление на схему, отсутствие записи в localStorage) — всего **187**; Node-тесты 38.\n\n## [1.4.0] — 2026-12-22\n\nРедактирование и свои устройства: переименование компонентов, собственные устройства (фото, фракция, разъём), библиотека точных разъёмов.\n\n### Переименование\n- **Компонент на схеме**: кнопка «✎ Переименовать…» в свойствах выбранного компонента открывает диалог «Переименовать компонент» — позиционное обозначение (ref) и наименование (name). Меняются только у выбранного экземпляра, остальные компоненты того же типа не затрагиваются; изменение отменяется через историю (Ctrl+Z).\n- **Свой тип в библиотеке**: у плиток в разделе «Свои соединители» появился значок ✎ — диалог «Переименовать компонент» меняет название типа в палитре/каталоге и у экземпляров, у которых имя пустое или совпадало со старым; сохраняется в `custom-types.json`.\n\n### Свои устройства\n- Вкладка **«Устройства»** → кнопка **«+ Создать устройство»**: название, **фракция** (свободный текст с подсказками из уже введённых), **фото** (прикрепляется и показывается миниатюрой) и **разъём из компонентов** (список всех разъёмов библиотеки).\n- Созданное устройство появляется в разделе **«Свои устройства»** карточкой: фото/иллюстрация, название, подпись «Фракция: … · <разъём> · N конт.», кнопки ✎ (изменить) и × (удалить, с подтверждением вторым нажатием).\n- Клик по карточке или перетаскивание на канву добавляет компонент выбранного разъёма с именем устройства, фото (`showPhoto`) и фракцией (`faction`); в свойствах показываются «Фракция» и фото, доступно «Переименовать…».\n- Свои устройства хранятся в `localStorage` и в файле `custom-devices.json` (`%LOCALAPPDATA%\\SportWire\\store`) — переживают перезапуск и доступны как обычные компоненты (провода, жгуты, BOM, MCP).\n- Демо-устройства на вкладке (PDM30, G4X Fury) остались на месте; список разъёмов для устройства — все «Соединители» библиотеки, включая свои.\n\n### Библиотека точных разъёмов\n- В хранилище пользовательских типов (`custom-types.json`) — **24 разъёма** с векторными контурами, снятыми с оригинальных чертежей/моделей, вместо прежних макетов:\n  - TE: `282762-1`, `1813039-1`, `2050052-2`;\n  - Corsa/TE (DXF CVM): `GET.64-6S-B`, `BD-16S`, `MQS-6S-A`, `SS15-4S`, `ESJ-2S`, `JPTA-2S`, `TE187-2S`, `TE.IR.MICRO-1A`, `MLC025/040III-31S`, `-34S`, `-35S-A`, `-35S-B`;\n  - Corsa/STEP (HLR-проекция): `MT-2S-4`, `MP150P-3S`, `MT-6S-3`, `MT-2S-3`, `TS090-2S-6`, `TRAPEZ-5S-B`, `GT150-2S-2`, `K250-6S`, `KOM1.1A-2S-1`.\n- У каждого разъёма — отдельные векторные **«распиновка» (лицевая сторона)** и **«вид сверху» (для жгутов)**; только видимые кромки (без скрытых линий). Контакты расставлены по фактическим гнёздам, подписи — по номерам на корпусе либо по порядку «сверху вниз, слева направо»; для MP150P-3S — A/B/C.\n- Удалены 13 приблизительных макетов, для которых нет точного контура (BAK-6S, RFW-3S-3, HX090-3S-5, SSD-3S-1, TS090-3S-3, SB50-RED, 58W-2S-3, H4-3S-1, FEP28-6S, 090II-4S-1, 250.ARM-4S, 090II-2S-1, 58M-2S-2).\n- Известное ограничение: у `TE187-2S` «вид сверху» пока остаётся старой заглушкой (DXF 176146-2 недоступен в веб-архиве).\n\n### Тесты\n- Браузерные проверки: +13 (переименование типа и компонента, создание/сохранение/добавление устройства, фракция и фото в свойствах) — всего **181**; Node-тесты материалов жгутов — 38 (без изменений).\n\n## [1.3.0] — 2026-12-21\n\nРелиз включает три этапа развития: производственный пакет, форму жгута 1:1 и совместную работу (ревизии, чек-лист сборки, HTML-отчёт, каталог разъёмов, MCP-сервер).\n\n### Производственный пакет\n- **Спецификация (BOM 2.0)**: комплектующие (корпус/устройство) и контакты разъёмов по числу занятых пинов; провод ПВАМ по метражу с закупкой и мин. заказом; материалы жгутов по метражу; наценка; итог. Окно **«Цены и наценка»**: цены провода, материалов, комплектующих и контактов, зачистка, дата прайса, наценка — хранятся в проекте.\n- **Вкладка «Нарезка»**: каждый провод — метка, откуда → куда, сечение, цвет, длина (с запасом), зачистка с двух сторон; сводка по сечениям; экспорт CSV нарезки.\n- **PDF-пакет / печать**: окно выбора листов (текущий вид, лист «Жгуты», спецификация, нарезка), титульный блок (проект, обозначение, лист / листов, дата, автор, масштаб/запас, стадия), A4 альбомная; длинные таблицы разбиваются на страницы; настройки сохраняются в проекте.\n- **Расширенные проверки (DRC)**: сечение провода вне диапазона контакта (DEUTSCH DT 0,5–2,5 / DTM 0,5–1,0 / DTP 2,0–6,0 мм²), провод с несуществующим контактом или сам на себя, нулевая длина, жгут без проводов / без материала, не задана цена провода, материала или комплектующих, материал назначен при включённом плетении. Клик по пункту переводит на нужный вид и выбирает объект.\n- **Импорт списка проводов** из CSV/TSV/XLSX: «От» + «До» (`X1:3` или отдельные колонки «Пин от»/«Пин до»), «Сечение», «Цвет», «Метка»; предпросмотр, создание недостающих разъёмов, пропуск дублей и ошибок с причинами.\n- **CSV-экспорт** расширен: комплектующие, провод, материалы, жгуты, перечень проводов, лист нарезки.\n- **Тесты**: `tests/production.e2e.html` + `tests/run-production-e2e.ps1` (браузерные проверки в headless Edge); сценарии вынесены в `tests/production.e2e.js`, страница собирается `tests/build-e2e.py`.\n\n### Форма жгута (этап 2)\n- **Форма жгута 1:1**: режим «Показывать форму жгута 1:1» в свойствах жгута. Каждая логическая цепочка строится с реальной длиной (ручной или по геометрии) и реальным наружным диаметром пучка; изгибы скругляются (радиус — авто 2,2 Ø или заданный, мм); узлы — габариты разъёмов и метки BP/сросток; подписи «Ж1 · длина · Ø · материал». Форма раскладывается по панелям A4 280×190 мм (поле 280×170 + подвал 20 мм) с метками A1, B1…; формат листа выбирается — A4, A3 (400×270), A2 (560×380).\n- **Печать/PDF 1:1**: отдельные листы `fb-sheet` в PDF-пакете — 1 мм формы = 1 мм на печати (PDF-хост получает размер страницы в мм, поля 0; печать — 100 % без масштабирования). Лист формы добавляется после спецификации и нарезки с сквозной нумерацией; в подвале — проект, панель, лист / листов, дата, автор, «масштаб 1:1». Для A3/A2 форма выводится отдельным PDF; в окне «PDF / печать» показывается количество листов формы.\n- **Сечение и подбор покрытия**: по числу и сечению проводов считается наружный диаметр упаковки жил (концентрическая укладка), заполнение и площадь; в свойствах жгута — раздел «Сечение и покрытие»: оценка назначенного материала и список всех покрытий с подходящим типоразмером и кнопкой «Назначить». Гофра ПВХ/ПП/ПА/с разрезом — по внутреннему Ø (8–50 / 8–40 / 8–50), термоусадка 2:1, 3:1, 4:1 — по коэффициенту усадки (до усадки ≥ пучка, после — не больше пучка), «Кобра» — 4–30 мм. В DRC добавлено предупреждение «Материал жгута не подходит по диаметру пучка».\n- **Длины с учётом посадки контакта и бэкшелла**: поля «Посадка контакта, мм/конец» и «Вход в бэкшелл, мм/конец»; добавка прибавляется к длине каждого провода за каждый конец, приходящий в контакт компонента (после запаса %), учитывается в спецификации, нарезке, CSV, BOM и расчёте плетения.\n- **Тесты**: +43 браузерные проверки этапа 2 (подбор типоразмеров, диаметр пучка, добавки к длине, раскладка формы, панели, PDF-листы, форматы A4/A3/A2, инспектор, DRC) — всего 93 проверки; Node-тесты 38.\n\n### Совместная работа и сборка (этап 3)\n- **Ревизии-снапшоты**: вкладка «Ревизии» — именованный снимок проекта (до 40 на проект, в localStorage офлайн), список с датой/составом, сравнение с текущим состоянием (добавленные, удалённые, изменённые компоненты, провода, участки/длины/материалы жгутов, цены, название, автомобиль, автор), откат с подтверждением и автоснимком «Авто перед откатом», удаление с подтверждением.\n- **Чек-лист сборки**: вкладка «Сборка» — 7 этапов (Нарезка проводов, Зачистка концов, Обжим контактов, Вставка в колодки, Сборка жгутов, Прозвонка, Финальная проверка); пункты строятся автоматически из нарезки (метка, сечение, цвет, длина, зачистка), занятых контактов разъёмов, жгутов (длина, число жил, Ø, материал) и проверок; отметки «сделано» хранятся в проекте (`project.buildCheck`), прогресс в числе и %, «Скрыть выполненные», «Сбросить отметки», отдельный лист PDF «Чек-лист сборки» (включён в общий PDF-пакет).\n- **HTML-отчёт для пересылки**: кнопка «HTML-отчёт» в окне «PDF / печать» — автономный статичный HTML (текущая раскладка или схема, лист «Жгуты», спецификация, нарезка, чек-лист), с шапкой (проект, автор, дата, состав, итог BOM, число замечаний) и пометкой «только для просмотра»; открывается в любом браузере, печатается, не требует сервера; лист «Жгуты» не дублируется при экспорте из режима жгутов.\n- **Каталог разъёмов и контактов**: окно «Каталог…» в палитре — встроенные серии DT, DTM, DTP, TE SuperSeal, PDM, Fury и свои разъёмы: число контактов, допустимый диапазон сечения, поиск, «Добавить на схему» (автоподбор свободного места); импорт своих разъёмов из JSON или CSV (колонки name, prefix, pins, series, gaugeMin, gaugeMax, rows, cols), шаблон JSON; характеристики сохраняются в своей библиотеке и участвуют в DRC.\n- **MCP-сервер** `tools/sportwire-mcp.js` (stdio JSON-RPC 2.0, без зависимостей): файловый мост C#-хоста (%LOCALAPPDATA%\\SportWire\\mcp) → `window.__SW_MCP` → `window.SW`; 21 инструмент: project_summary, list_components, list_wires, list_bundles, run_checks, get_bom, get_cut_list, add_wire, update_wire, delete_wire, import_wire_list, create_revision, list_revisions, restore_revision, delete_revision, checklist_get, checklist_toggle, formboard_info, set_meta, list_catalog, add_component. CLI `--status/--list/--call`, инструкция — `MCP.md`.\n- **Прочее**: заголовок и дата на печатных листах «Жгуты» и «Схема» вынесены в отдельную полосу над раскладкой (не наезжают на верхний узел), габарит листа жгутов учитывает иллюстрацию распиновки `showPin`.\n- **Тесты**: +75 браузерных проверок этапа 3 (ревизии: создание/сравнение/откат/удаление, чек-лист и PDF, HTML-отчёт, каталог и импорт, MCP: initialize/list/call и все инструменты) — всего 168; Node-тесты 38; MCP-мост проверен на живом exe через stdio JSON-RPC.\n\n## [1.2.0] — 2026-12-21\n\nПервый релиз с отображением версии в приложении (тег `v1.2.0`). Включает всё, что готовилось под 1.1.0 (отдельный релиз 1.1.0 не публиковался), плюс исправления P1/P2 и инфраструктуру:\n\n- **Материалы жгутов в спецификации, CSV и печати**: колонка «Материал», сводка «Материалы жгутов» по метрам, материал в строках ведомости печати.\n- **Канва**: метка материала у подписи длины жгута (`11,41 м · Кобра`); толщина жгута с материалом совпадает с толщиной плетения; материалы печатаются независимо от тумблера «Показывать плетение».\n- **Доступность**: шапка карточки материала — отдельная кнопка (`role=button`), клики по описанию её не сворачивают; «Назначить выбранным жгутам» работает с клавиатуры (Enter/Space).\n- **Экспорт**: PNG/PDF/печать на листе жгутов не требуют компонентов; `clipPath` печати с префиксом `hmatp-` (нет дублей id с живой канвой).\n- **Инфраструктура**: `sync.ps1`, `backup.ps1`, `tests/harness-materials.test.js` (38 тестов), GitHub Actions `release.yml` (сборка exe по тегу и прикрепление к релизу), этот CHANGELOG.\n\n### Добавлено\n- **Импорт STEP** (`.stp` / `.step`): разбор рёбер, дуг и замкнутых контуров; распиновка определяется и спереди, и с тыла (для C-316372-6 — по 24 контакта).\n- **Векторные контуры разъёма** в распиновке и виде сверху (SVG-пути вместо растровых изображений 3D‑модели); контуры контактов одного размера; вид сверху — наружный силуэт и видимые элементы верхней стороны.\n- **Ручные поправки**: число контактов, сетка «ряды × колонки», перетаскивание номеров по гнёздам, добавление/удаление контакта, правка обозначений, цветов, описаний; сброс поправок.\n- **Разворот пинов**: кнопка «⇄ Развернуть пины» — зеркалит распиновку и переключает счёт номеров «слева направо» ↔ «справа налево» (в предпросмотре ИИ, в свойствах компонента, в «Жгутах»).\n- **Жгуты — материалы**: добавлена спиральная обмотка **«Кобра»**; материалы назначаются одному или нескольким выбранным жгутам (Shift+клик) — в свойствах и кнопкой в карточке материала; при выключенном «Показывать плетение на жгутах» материал рисуется на канве (термоусадка, гофра, «Кобра»); метка материала у подписи длины жгута; материал учитывается в спецификации, CSV и отчёте печати.\n- **Версия в приложении**: статус-бар (`v1.2.0`), окно «Настройки», заголовок окна, свойства exe (`FileVersion 1.2.0.0`/`ProductVersion 1.2.0`), `window.SW.version`.\n- Инфраструктура: `sync.ps1` (синхронизация веб‑версии), `backup.ps1` (резервная копия по версиям), `tests/harness-materials.test.js`, GitHub Actions (сборка exe по тегу `v*`).\n\n### Изменено\n- В материалах жгутов удалены **клеммы** (все наконечники и гильзы) и **цветная термоусадка**; вкладки материалов: «Все / Термоусадка / Гофра / Обмотка».\n- Толщина жгута с материалом совпадает с толщиной плетения; клик по описанию карточки материала больше не сворачивает её; кнопка «Назначить выбранным жгутам» работает с клавиатуры.\n- Экспорт PNG/PDF/печать на листе жгутов не требуют наличия компонентов.\n\n### Исправлено\n- Распиновка STEP: парные контуры карманов объединяются в один контакт; отсеиваются технологические контуры (защёлки, крепёж).\n- Вид сверху STEP: силуэт строится объединением проекций петель; скрытые линии не рисуются.\n- Дублирование `id` clipPath между живой канвой и печатью (префикс `hmatp-`).\n- Клавиатурная активация кнопки «Назначить выбранным жгутам» (Enter/Space перехватывались карточкой).\n\n## [1.0.0] — 2026-12-18 (опубликован на GitHub)\n\n- Первый публичный релиз: схема соединений, жгуты, принципиальная схема, 3D‑вид, ИИ‑помощник (PDM30 / Link Fury / TE 2389578‑1/‑2), импорт STL/OBJ/GLB, выбор ориентации модели.\n- Веб‑версия на GitHub Pages (`docs/` и корень репозитория), `SportWire.exe` в Releases.\n";
+
+  /* ===================== v1.17.0: окно «Что нового» (двойной клик по версии в «Настройках») ===================== */
+  function mdInlineHtml(str) {
+    return esc(String(str || ''))
+      .replace(/\*\*(.+?)\*\*/g, '<b>$1</b>')
+      .replace(/`([^`]+)`/g, '<code>$1</code>')
+      .replace(/\[([^\]]+)\]\((https?:[^)]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
+  }
+  function renderChangelogHtml(md) {
+    var lines = String(md || '').split(/\r?\n/);
+    var html = '', inList = false, secCount = 0;
+    function closeList() { if (inList) { html += '</ul>'; inList = false; } }
+    lines.forEach(function (ln) {
+      var m = /^##\s+\[?v?([\d.]+)\]?\s*(?:—|–|-)\s*(.*)$/.exec(ln);
+      if (m) {
+        closeList();
+        if (secCount > 0) html += '</div>';
+        secCount++;
+        html += '<div class="wn-sec' + (secCount === 1 ? ' wn-cur' : '') + '"><div class="wn-sec-head"><span class="wn-sec-ver">v' + esc(m[1]) + '</span>' + (secCount === 1 ? '<span class="wn-badge">текущая версия</span>' : '') + '<span class="wn-sec-date">' + esc(m[2]) + '</span></div>';
+        return;
+      }
+      if (!secCount) return;
+      if (/^#\s+/.test(ln)) return;
+      var bm = /^\s*[-*]\s+(.*)$/.exec(ln);
+      if (bm) { if (!inList) { html += '<ul class="wn-list">'; inList = true; } html += '<li>' + mdInlineHtml(bm[1]) + '</li>'; return; }
+      if (!ln.trim()) { closeList(); return; }
+      closeList();
+      html += '<p class="wn-p">' + mdInlineHtml(ln.trim()) + '</p>';
+    });
+    closeList();
+    if (secCount > 0) html += '</div>';
+    return html;
+  }
+  function openWhatsNew() {
+    var dlg = document.getElementById('whatsNewModal');
+    if (!dlg) return;
+    var body = document.getElementById('wnBody');
+    if (body && !body.dataset.ready) {
+      body.innerHTML = renderChangelogHtml(typeof APP_CHANGELOG_MD === 'string' ? APP_CHANGELOG_MD : '');
+      body.dataset.ready = '1';
+    }
+    var ver = document.getElementById('wnVer');
+    if (ver) ver.textContent = 'SportWire Studio · версия ' + APP_VERSION;
+    dlg.hidden = false;
+    if (body) body.scrollTop = 0;
+  }
+  function closeWhatsNew() {
+    var d = document.getElementById('whatsNewModal');
+    if (d) d.hidden = true;
+  }
+  (function bindWhatsNew() {
+    var sv = document.getElementById('stVersion');
+    if (sv) {
+      sv.addEventListener('dblclick', function (e) { e.preventDefault(); openWhatsNew(); });
+      sv.title = 'Двойной клик — что нового и история версий';
+    }
+    var dlg = document.getElementById('whatsNewModal');
+    if (dlg) dlg.addEventListener('click', function (e) {
+      if (e.target === dlg || (e.target.closest && e.target.closest('#wnClose,#wnDone'))) closeWhatsNew();
+    });
+  })();
+
   /* ===================== init ===================== */
   window.SW = {
     version: APP_VERSION,
@@ -18569,6 +18872,7 @@ var cmh = e.target.closest ? e.target.closest('[data-cm-h]') : null;
   }
   function init() {
     hostProject = null;
+    restoreLeftOpen();
     bindInspectorEvents();
     registerBuiltinConnectors();
     loadCustomTypes();

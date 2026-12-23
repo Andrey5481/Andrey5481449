@@ -131,10 +131,15 @@
     check('Спецификация: есть строка PDM и контакты', specText.indexOf('DT 2P') >= 0 && specText.indexOf('контакты для') >= 0, '');
     check('Спецификация: наценка и итог', specText.indexOf('Наценка 10 %') >= 0 && specText.indexOf('Итого') >= 0, '');
     function openDocsTab(t) {
-      var db = document.getElementById('btnDocs');
-      if (!db) return false;
-      db.click();
-      var mi = document.querySelector('#docsMenu [data-docs-tab="' + t + '"]');
+      var mmEl = document.getElementById('mainMenu');
+      if (!mmEl) return false;
+      if (mmEl.hidden) { var hbEl = document.getElementById('btnLeftToggle'); if (hbEl) hbEl.click(); }
+      var key = t === 'cutlist' ? 'doc-cutlist' : (t === 'build' ? 'doc-build' : (t === 'revs' ? 'doc-revs' : ''));
+      if (!key) return false;
+      var subBtn = mmEl.querySelector('[data-mm-sub-toggle="docs"]');
+      var subBox = mmEl.querySelector('.mm-sub[data-mm-sub="docs"]');
+      if (subBox && subBox.hidden && subBtn) subBtn.click();
+      var mi = mmEl.querySelector('[data-mm="' + key + '"]');
       if (mi) mi.click();
       return !!mi;
     }
@@ -143,8 +148,9 @@
     var cutText = ins.textContent;
     check('Нарезка: вкладка рендерится', cutText.indexOf('ЛИСТ НАРЕЗКИ') >= 0 || cutText.indexOf('Лист нарезки') >= 0, cutText.slice(0, 100));
     check('Нарезка: есть W1 и сводка', cutText.indexOf('W1') >= 0 && cutText.indexOf('Сводка по сечениям') >= 0, cutText.slice(0, 200));
-    /* проверки */
-    document.getElementById('btnChecksTop').click();
+    /* проверки — через главное меню */
+    document.getElementById('btnLeftToggle').click();
+    (document.querySelector('#mainMenu [data-mm="checks"]') || { click: function () { } }).click();
     await sleep(200);
     var chkText = ins.textContent;
     check('Проверки: вкладка показывает производственные пункты', chkText.indexOf('вне диапазона контакта') >= 0, chkText.slice(0, 200));
@@ -868,29 +874,32 @@
     rBoard.setPointerCapture = rspc; rBoard.releasePointerCapture = rrpc;
     SW.mouseMode('select'); SW.state.sel = {}; SW.state.wireDraft = null; SW.state.drag = null; SW.render(); await sleep(120);
 
-    /* ---------- v1.12.0: Нарезка / Сборка / Ревизии — кнопка «Документы» у PNG / PDF / печати ---------- */
+    /* ---------- v1.12.0 → v1.17.0: Нарезка / Сборка / Ревизии / Цены — в главном меню («Документация») ---------- */
     var rtTabs = Array.prototype.slice.call(document.querySelectorAll('.side.right .side-tab')).map(function (x) { return x.dataset.tab; });
     check('v1.12.0: в правой панели остались только вкладки Свойства / Проверки / Спецификация', rtTabs.length === 3 && rtTabs.join(',') === 'props,checks,spec', rtTabs.join(','));
-    var docsBtn = document.getElementById('btnDocs');
-    var expGrp = docsBtn && docsBtn.closest('.export-group');
-    check('v1.12.0: кнопка «Документы» стоит рядом с PNG / PDF / печатью', !!docsBtn && !!expGrp && !!expGrp.querySelector('#btnPng') && !!expGrp.querySelector('#btnPdf') && !!expGrp.querySelector('#btnPrint'), docsBtn ? docsBtn.textContent : 'no btn');
-    var docsMenu = document.getElementById('docsMenu');
-    check('v1.12.0: меню «Документы» скрыто по умолчанию и содержит Нарезку, Сборку, Ревизии', !!docsMenu && docsMenu.hidden === true && docsMenu.querySelectorAll('[data-docs-tab]').length === 3 && docsMenu.textContent.indexOf('Нарезка') >= 0 && docsMenu.textContent.indexOf('Сборка') >= 0 && docsMenu.textContent.indexOf('Ревизии') >= 0, docsMenu ? docsMenu.textContent.slice(0, 80) : 'no menu');
-    if (docsBtn) docsBtn.click(); await sleep(150);
-    check('v1.12.0: клик по «Документы» открывает меню (aria-expanded=true)', docsMenu.hidden === false && docsBtn.getAttribute('aria-expanded') === 'true', docsMenu.hidden);
-    var cutItem = docsMenu.querySelector('[data-docs-tab="cutlist"]'); if (cutItem) cutItem.click(); await sleep(250);
+    var mainMenuEl = document.getElementById('mainMenu');
+    var hambBtn = document.getElementById('btnLeftToggle');
+    check('v1.17.0: главное меню скрыто по умолчанию; в «Документации» — Нарезка, Сборка, Ревизии и Цены', !!mainMenuEl && mainMenuEl.hidden === true && !!hambBtn && mainMenuEl.querySelectorAll('.mm-sub[data-mm-sub="docs"] [data-mm]').length === 4 && mainMenuEl.textContent.indexOf('Нарезка') >= 0 && mainMenuEl.textContent.indexOf('Сборка') >= 0 && mainMenuEl.textContent.indexOf('Ревизии') >= 0 && mainMenuEl.textContent.indexOf('Цены') >= 0, mainMenuEl ? 'hidden=' + mainMenuEl.hidden : 'no menu');
+    if (hambBtn) hambBtn.click(); await sleep(150);
+    check('v1.17.0: клик по «трём полоскам» открывает главное меню (aria-expanded=true)', mainMenuEl.hidden === false && hambBtn.getAttribute('aria-expanded') === 'true', mainMenuEl.hidden);
+    var docsSubBtn = mainMenuEl.querySelector('[data-mm-sub-toggle="docs"]');
+    if (docsSubBtn) docsSubBtn.click(); await sleep(120);
+    var docsSubBox = mainMenuEl.querySelector('.mm-sub[data-mm-sub="docs"]');
+    check('v1.17.0: пункт «Документация» раскрывает подменю', !!docsSubBox && docsSubBox.hidden === false, docsSubBox ? docsSubBox.hidden : 'no sub');
+    var cutItem = mainMenuEl.querySelector('[data-mm="doc-cutlist"]'); if (cutItem) cutItem.click(); await sleep(250);
     var insEnd = document.getElementById('inspector').textContent;
-    check('v1.12.0: пункт «Нарезка» открывает правую панель с листом нарезки; меню закрылось, кнопка активна', SW.state.rightTab === 'cutlist' && document.body.classList.contains('right-open') && (insEnd.indexOf('ЛИСТ НАРЕЗКИ') >= 0 || insEnd.indexOf('Лист нарезки') >= 0) && docsMenu.hidden === true && docsBtn.classList.contains('active'), SW.state.rightTab + ' | ' + insEnd.slice(0, 60));
+    check('v1.17.0: пункт «Нарезка» открывает правую панель с листом нарезки; главное меню закрылось', SW.state.rightTab === 'cutlist' && document.body.classList.contains('right-open') && (insEnd.indexOf('ЛИСТ НАРЕЗКИ') >= 0 || insEnd.indexOf('Лист нарезки') >= 0) && mainMenuEl.hidden === true, SW.state.rightTab + ' | ' + insEnd.slice(0, 60));
     openDocsTab('build'); await sleep(250);
     check('v1.12.0: пункт «Сборка» открывает чек-лист сборки', SW.state.rightTab === 'build' && document.getElementById('inspector').textContent.indexOf('Чек-лист сборки') >= 0, SW.state.rightTab);
     openDocsTab('revs'); await sleep(250);
     check('v1.12.0: пункт «Ревизии» открывает ревизии проекта', SW.state.rightTab === 'revs' && document.getElementById('inspector').textContent.indexOf('Ревизии проекта') >= 0, SW.state.rightTab);
     var propsTabEnd = document.querySelector('.side.right .side-tab[data-tab="props"]'); if (propsTabEnd) propsTabEnd.click(); await sleep(200);
-    check('v1.12.0: вкладка «Свойства» снова доступна и снимает подсветку кнопки «Документы»', SW.state.rightTab === 'props' && !docsBtn.classList.contains('active'), SW.state.rightTab);
-    docsBtn.click(); await sleep(120);
+    check('v1.12.0: вкладка «Свойства» снова доступна', SW.state.rightTab === 'props', SW.state.rightTab);
+    if (hambBtn) hambBtn.click(); await sleep(150);
     var escEv = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: 'Escape', code: 'Escape' });
-    document.dispatchEvent(escEv); await sleep(120);
-    check('v1.12.0: Esc закрывает меню «Документы»', docsMenu.hidden === true && docsBtn.getAttribute('aria-expanded') === 'false', docsMenu.hidden);
+    document.dispatchEvent(escEv); await sleep(150);
+    check('v1.17.0: Esc закрывает главное меню', mainMenuEl.hidden === true && hambBtn.getAttribute('aria-expanded') === 'false', mainMenuEl.hidden);
+    if (mainMenuEl && !mainMenuEl.hidden) { hambBtn.click(); await sleep(80); }
 
     /* ---------- v1.13.0: свои устройства — «Назначение», группы-вкладки по назначению, компактные иллюстрации ---------- */
     document.body.classList.add('left-open');
@@ -996,22 +1005,20 @@
     var vbtnS = document.querySelector('.view-btn[data-view="schem"]'); if (vbtnS) vbtnS.click();
     await sleep(400);
 
-    /* ---------- v1.16.0: маркеры на концах проводов (цветные, с отступом от края, на оба конца) ---------- */
+    /* ---------- v1.16.0 → v1.17.0: маркеры на концах проводов — отступы только автоматические ---------- */
     document.body.classList.add('left-open');
     var wTabM = document.querySelector('.side.left .side-tab[data-tab="wires"]'); if (wTabM) wTabM.click();
     await sleep(300);
     var palM = document.getElementById('palette');
-    check('v1.16.0: во вкладке «Провода» есть блок «Маркеры на концах» — 12 цветов, поле отступа, кнопка «+ Маркер»', palM.textContent.indexOf('Маркеры на концах') >= 0 && palM.querySelectorAll('[data-wm-color]').length === 12 && !!document.getElementById('wmOffset') && !!document.getElementById('wmAdd'), palM.querySelectorAll('[data-wm-color]').length);
+    check('v1.17.0: во вкладке «Провода» блок «Маркеры на концах» — 12 цветов, «+ Маркер», без поля отступа', palM.textContent.indexOf('Маркеры на концах') >= 0 && palM.querySelectorAll('[data-wm-color]').length === 12 && !!document.getElementById('wmAdd') && !document.getElementById('wmOffset'), palM.querySelectorAll('[data-wm-color]').length);
     var wmY = palM.querySelector('[data-wm-color="#f9a825"]'); if (wmY) wmY.click(); await sleep(150);
-    var wmOff = document.getElementById('wmOffset'); wmOff.value = '20'; wmOff.dispatchEvent(new Event('input', { bubbles: true })); wmOff.dispatchEvent(new Event('change', { bubbles: true })); await sleep(80);
     var wmAddBtn = document.getElementById('wmAdd'); if (wmAddBtn) wmAddBtn.click(); await sleep(200);
-    check('v1.16.0: «+ Маркер» добавляет маркер (жёлтый, 20 мм) в текущий провод', SW.state.wireMarkers.length === 1 && SW.state.wireMarkers[0].color === '#f9a825' && SW.state.wireMarkers[0].offset === 20, JSON.stringify(SW.state.wireMarkers));
+    check('v1.17.0: «+ Маркер» добавляет маркер (жёлтый) в текущий провод без ручного отступа', SW.state.wireMarkers.length === 1 && SW.state.wireMarkers[0].color === '#f9a825' && SW.state.wireMarkers[0].offset === undefined, JSON.stringify(SW.state.wireMarkers));
     var wmR = palM.querySelector('[data-wm-color="#1565c0"]'); if (wmR) wmR.click(); await sleep(150);
-    var wmOff2 = document.getElementById('wmOffset'); wmOff2.value = '45'; wmOff2.dispatchEvent(new Event('input', { bubbles: true })); wmOff2.dispatchEvent(new Event('change', { bubbles: true })); await sleep(80);
     var wmAddBtn2 = document.getElementById('wmAdd'); if (wmAddBtn2) wmAddBtn2.click(); await sleep(200);
-    check('v1.16.0: можно добавить несколько маркеров — второй (синий, 45 мм)', SW.state.wireMarkers.length === 2 && SW.state.wireMarkers[1].color === '#1565c0' && SW.state.wireMarkers[1].offset === 45, JSON.stringify(SW.state.wireMarkers));
-    check('v1.16.0: список маркеров в панели показывает оба (цветные точки и поля отступа)', palM.querySelectorAll('.wm-row').length === 2 && palM.querySelectorAll('.wm-row [data-wm-offset]').length === 2, palM.querySelectorAll('.wm-row').length);
-    check('v1.16.0: маркеры сохраняются в настройках (localStorage)', (function () { try { var st = JSON.parse(localStorage.getItem('sportwire.settings.v1') || '{}'); return Array.isArray(st.wireMarkers) && st.wireMarkers.length === 2 && st.wireMarkers[0].offset === 20 && st.wireMarkers[1].color === '#1565c0'; } catch (e) { return false; } })(), '');
+    check('v1.17.0: можно добавить несколько маркеров — второй (синий)', SW.state.wireMarkers.length === 2 && SW.state.wireMarkers[1].color === '#1565c0', JSON.stringify(SW.state.wireMarkers));
+    check('v1.17.0: список маркеров в панели показывает оба (цветные точки, без полей отступа)', palM.querySelectorAll('.wm-row').length === 2 && palM.querySelectorAll('.wm-row [data-wm-offset]').length === 0 && palM.querySelectorAll('.wm-row .wm-dot').length === 2, palM.querySelectorAll('.wm-row').length);
+    check('v1.17.0: маркеры сохраняются в настройках (localStorage)', (function () { try { var st = JSON.parse(localStorage.getItem('sportwire.settings.v1') || '{}'); return Array.isArray(st.wireMarkers) && st.wireMarkers.length === 2 && st.wireMarkers[1].color === '#1565c0'; } catch (e) { return false; } })(), '');
     /* новый провод получает маркеры */
     SW.mouseMode('wire'); await sleep(120);
     var mkCa = SW.addComponent('custom_corsa_856', 300, 700);
@@ -1032,35 +1039,218 @@
     mkEv(mkPin2b, 'pointerdown', mkC2.x, mkC2.y); await sleep(90);
     mkEv(mkBoard, 'pointerup', mkC2.x, mkC2.y); await sleep(250);
     var mkW = SW.project.wires.length === mkWiresBefore + 1 ? SW.project.wires[SW.project.wires.length - 1] : null;
-    check('v1.16.0: нарисованный провод получил оба маркера из вкладки «Провода»', !!mkW && Array.isArray(mkW.markers) && mkW.markers.length === 2 && mkW.markers[0].color === '#f9a825' && mkW.markers[0].offset === 20 && mkW.markers[1].color === '#1565c0' && mkW.markers[1].offset === 45, mkW ? JSON.stringify(mkW.markers) : 'нет провода');
+    check('v1.17.0: нарисованный провод получил оба маркера из вкладки «Провода»', !!mkW && Array.isArray(mkW.markers) && mkW.markers.length === 2 && mkW.markers[0].color === '#f9a825' && mkW.markers[1].color === '#1565c0', mkW ? JSON.stringify(mkW.markers) : 'нет провода');
     var mkG = mkW ? document.querySelector('g.wire[data-wire="' + mkW.id + '"]') : null;
     var mkRects = mkG ? Array.prototype.slice.call(mkG.querySelectorAll('rect.wmarker')) : [];
-    check('v1.16.0: маркеры нарисованы на обоих концах провода (2 маркера × 2 конца = 4 метки)', mkRects.length === 4, mkRects.length);
-    check('v1.16.0: метки цветные — 2 жёлтые и 2 синие', mkRects.filter(function (r) { return r.getAttribute('fill') === '#f9a825'; }).length === 2 && mkRects.filter(function (r) { return r.getAttribute('fill') === '#1565c0'; }).length === 2, mkRects.map(function (r) { return r.getAttribute('fill'); }).join(','));
+    check('v1.17.0: маркеры нарисованы на обоих концах провода (2 маркера × 2 конца = 4 метки)', mkRects.length === 4, mkRects.length);
+    check('v1.17.0: метки цветные — 2 жёлтые и 2 синие', mkRects.filter(function (r) { return r.getAttribute('fill') === '#f9a825'; }).length === 2 && mkRects.filter(function (r) { return r.getAttribute('fill') === '#1565c0'; }).length === 2, mkRects.map(function (r) { return r.getAttribute('fill'); }).join(','));
     var mkPos = mkRects.map(function (r) { var m = /translate\(([-\d.]+)[ ,]+([-\d.]+)\)/.exec(r.getAttribute('transform') || ''); return m ? { x: parseFloat(m[1]), y: parseFloat(m[2]), fill: r.getAttribute('fill') } : null; }).filter(Boolean);
     var mkYel = mkPos.filter(function (p) { return p.fill === '#f9a825'; }).map(function (p) { return p.x; }).sort(function (a, b) { return a - b; });
     var mkBlu = mkPos.filter(function (p) { return p.fill === '#1565c0'; }).map(function (p) { return p.x; }).sort(function (a, b) { return a - b; });
-    check('v1.16.0: отступ от края соблюдён — жёлтый в 20 мм (4 px) от обоих концов, синий в 45 мм (9 px): по 5 px между маркерами', mkYel.length === 2 && mkBlu.length === 2 && Math.abs((mkYel[1] - mkYel[0]) - (mkBlu[1] - mkBlu[0]) - 10) < 0.01 && Math.abs((mkBlu[0] - mkYel[0]) - 5) < 0.01 && Math.abs((mkYel[1] - mkBlu[1]) - 5) < 0.01, JSON.stringify({ y: mkYel, b: mkBlu }));
+    /* при сечении 2.5 мм² (stroke 2.9): band = 5.5 px, зазор 2.4 px → соседние маркеры с шагом 7.9 px; первый — в 4.35 px от края */
+    check('v1.17.0: отступы автоматические — соседние маркеры с шагом ~7.9 px с обоих концов (первый — ~4.35 px от края)', mkYel.length === 2 && mkBlu.length === 2 && Math.abs((mkBlu[0] - mkYel[0]) - 7.9) < 0.3 && Math.abs((mkYel[1] - mkBlu[1]) - 7.9) < 0.3 && Math.abs((mkYel[0] + 4.35) - mkYel[1]) > 30, JSON.stringify({ y: mkYel, b: mkBlu }));
     /* маркеры выбранного провода редактируются в «Свойствах» */
     SW.mouseMode('select'); await sleep(100);
     SW.state.sel = {}; SW.state.sel[mkW ? mkW.id : ''] = true; SW.state.rightTab = 'props'; SW.render(); await sleep(250);
     var insMk = document.getElementById('inspector');
-    check('v1.16.0: в «Свойствах» выбранного провода есть секция «Маркеры на концах» с 2 строками', !!mkW && insMk.textContent.indexOf('Маркеры на концах') >= 0 && insMk.querySelectorAll('.wm-row').length === 2 && !!insMk.querySelector('[data-wm-insp-add]'), insMk.querySelectorAll('.wm-row').length);
+    check('v1.17.0: в «Свойствах» выбранного провода есть секция «Маркеры на концах» с 2 строками', !!mkW && insMk.textContent.indexOf('Маркеры на концах') >= 0 && insMk.querySelectorAll('.wm-row').length === 2 && !!insMk.querySelector('[data-wm-insp-add]') && !insMk.querySelector('[data-wm-insp-offset]'), insMk.querySelectorAll('.wm-row').length);
     var insSel = insMk.querySelector('[data-wm-insp-color]'); if (insSel) insSel.value = '#2e7d32';
-    var insOff = insMk.querySelector('[data-wm-insp-offset]'); if (insOff) insOff.value = '70';
     var insAdd = insMk.querySelector('[data-wm-insp-add]'); if (insAdd) insAdd.click(); await sleep(220);
-    check('v1.16.0: маркер добавляется и к существующему проводу из «Свойств» (третий: зелёный, 70 мм)', mkW && mkW.markers.length === 3 && mkW.markers[2].color === '#2e7d32' && mkW.markers[2].offset === 70 && document.querySelectorAll('g.wire[data-wire="' + mkW.id + '"] rect.wmarker').length === 6, mkW ? mkW.markers.length : -1);
+    check('v1.17.0: маркер добавляется и к существующему проводу из «Свойств» (третий: зелёный)', mkW && mkW.markers.length === 3 && mkW.markers[2].color === '#2e7d32' && mkW.markers[2].offset === undefined && document.querySelectorAll('g.wire[data-wire="' + mkW.id + '"] rect.wmarker').length === 6, mkW ? mkW.markers.length : -1);
     var insDel = document.querySelector('#inspector [data-wm-insp-del="0"]'); if (insDel) insDel.click(); await sleep(200);
-    check('v1.16.0: маркер удаляется из «Свойств» (осталось 2, меток 4)', mkW && mkW.markers.length === 2 && document.querySelectorAll('g.wire[data-wire="' + mkW.id + '"] rect.wmarker').length === 4, mkW ? mkW.markers.length : -1);
-    /* изменить отступ маркера в списке вкладки — меняется набор для новых проводов */
+    check('v1.17.0: маркер удаляется из «Свойств» (осталось 2, меток 4)', mkW && mkW.markers.length === 2 && document.querySelectorAll('g.wire[data-wire="' + mkW.id + '"] rect.wmarker').length === 4, mkW ? mkW.markers.length : -1);
+    /* ПКМ по проводу: раздел «Маркеры на концах» в контекстном меню */
     var wTabM2 = document.querySelector('.side.left .side-tab[data-tab="wires"]'); if (wTabM2) wTabM2.click(); await sleep(250);
     var palM2 = document.getElementById('palette');
-    var wmRowOff = palM2.querySelector('[data-wm-offset="0"]');
-    if (wmRowOff) { wmRowOff.value = '12'; wmRowOff.dispatchEvent(new Event('change', { bubbles: true })); await sleep(180); }
-    check('v1.16.0: отступ маркера в списке редактируется (12 мм)', SW.state.wireMarkers[0].offset === 12 && !!palM2.querySelector('[data-wm-offset="0"]') && palM2.querySelector('[data-wm-offset="0"]').value === '12', SW.state.wireMarkers[0] ? SW.state.wireMarkers[0].offset : '?');
     var wmDelTab = palM2.querySelector('[data-wm-del="1"]'); if (wmDelTab) wmDelTab.click(); await sleep(180);
-    check('v1.16.0: маркер убирается из списка (×) — остался один', SW.state.wireMarkers.length === 1 && SW.state.wireMarkers[0].offset === 12, SW.state.wireMarkers.length);
-    SW.state.wireMarkers = [];
+    check('v1.17.0: маркер убирается из списка в «Проводах» (×) — остался один', SW.state.wireMarkers.length === 1 && SW.state.wireMarkers[0].color === '#f9a825', SW.state.wireMarkers.length);
+    /* открыть ПКМ-меню провода в «Схеме» */
+    SW.state.sel = {}; SW.state.sel[mkW ? mkW.id : ''] = true; SW.render(); await sleep(200);
+    var mkG2 = mkW ? document.querySelector('g.wire[data-wire="' + mkW.id + '"]') : null;
+    var mkRect2 = mkG2 ? mkG2.getBoundingClientRect() : null;
+    if (mkG2 && mkRect2) {
+      mkG2.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: mkRect2.left + mkRect2.width / 2, clientY: mkRect2.top + mkRect2.height / 2, button: 2 }));
+      await sleep(200);
+    }
+    var mkCtx = document.getElementById('compMenu');
+    check('v1.17.0: в ПКМ-меню провода есть раздел «Маркеры на концах» (палитра, «+ Маркер», список)', !!mkCtx && !mkCtx.hidden && mkCtx.textContent.indexOf('Маркеры на концах') >= 0 && mkCtx.querySelectorAll('[data-wm-ctx-color]').length === 12 && !!mkCtx.querySelector('[data-cm-wire="wm-add"]') && mkCtx.querySelectorAll('.ctx-mark').length === 2, mkCtx ? mkCtx.textContent.slice(0, 80) : 'no menu');
+    var mkCtxCol = mkCtx.querySelector('[data-wm-ctx-color="#2e7d32"]'); if (mkCtxCol) mkCtxCol.click(); await sleep(150);
+    check('v1.17.0: выбор цвета маркера в ПКМ-меню запоминается (зелёный)', SW.state.ctxMarkerPick === '#2e7d32' && !!document.querySelector('#compMenu [data-wm-ctx-color="#2e7d32"].active'), SW.state.ctxMarkerPick);
+    var mkCtxAdd = document.querySelector('#compMenu [data-cm-wire="wm-add"]'); if (mkCtxAdd) mkCtxAdd.click(); await sleep(200);
+    check('v1.17.0: «+ Маркер» из ПКМ-меню сразу добавляет маркер проводу (3 маркера, 6 меток)', mkW && mkW.markers.length === 3 && mkW.markers[2].color === '#2e7d32' && document.querySelectorAll('g.wire[data-wire="' + mkW.id + '"] rect.wmarker').length === 6, mkW ? JSON.stringify(mkW.markers) : 'нет');
+    check('v1.17.0: меню осталось открытым и обновило список маркеров (3 шт.)', !document.getElementById('compMenu').hidden && document.querySelectorAll('#compMenu .ctx-mark').length === 3, document.querySelectorAll('#compMenu .ctx-mark').length);
+    var mkCtxDel = document.querySelector('#compMenu [data-wm-ctx-del="2"]'); if (mkCtxDel) mkCtxDel.click(); await sleep(200);
+    check('v1.17.0: «×» в ПКМ-меню убирает маркер провода (осталось 2)', mkW && mkW.markers.length === 2 && document.querySelectorAll('g.wire[data-wire="' + mkW.id + '"] rect.wmarker').length === 4, mkW ? mkW.markers.length : -1);
+    /* закрыть меню кликом вне */
+    document.body.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await sleep(100);
+    SW.state.sel = {}; SW.state.wireMarkers = []; SW.render(); await sleep(100);
+
+    /* ================= v1.17.0: 8 пунктов ================= */
+
+    /* ---------- п.1: переименование контакта двойным кликом по имени прямо в таблице на канве ---------- */
+    document.body.classList.add('left-open');
+    SW.state.sel = {}; SW.state.rightTab = 'props'; SW.render(); await sleep(150);
+    var pinRnA = SW.addComponent('dt2', 300, 780);
+    var pinRnB = SW.addComponent('dtm2', 620, 780);
+    SW.state.sel = {}; SW.render(); SW.fit(); await sleep(350);
+    var pinRnEl = document.querySelector('g.comp[data-comp="' + pinRnA.id + '"] [data-pinname-edit]');
+    var pinRnCur = pinRnEl ? pinRnEl.textContent : '';
+    if (pinRnEl) pinRnEl.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }));
+    await sleep(180);
+    var pinRnInput = document.querySelector('.pin-name-input');
+    check('v1.17.0 (п.1): двойной клик по имени контакта на канве открывает поле ввода на месте (без окна)', !!pinRnEl && !!pinRnInput && document.getElementById('whatsNewModal').hidden, pinRnEl ? ('текст=' + pinRnCur + '; поле=' + (pinRnInput ? 'да' : 'нет')) : 'нет имени контакта');
+    if (pinRnInput) {
+      pinRnInput.value = 'ТЕСТ-КОНТАКТ';
+      pinRnInput.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: 'Enter', code: 'Enter' }));
+      await sleep(300);
+    }
+    var pinRnNow = SW.project.components.filter(function (c) { return c.id === pinRnA.id; })[0];
+    var pinRnTxt = document.querySelector('g.comp[data-comp="' + pinRnA.id + '"] [data-pinname-edit]');
+    check('v1.17.0 (п.1): Enter сохраняет имя контакта (pinNames экземпляра + подпись на канве, поле закрылось)', !!pinRnNow && pinRnNow.pinNames && pinRnNow.pinNames['1'] === 'ТЕСТ-КОНТАКТ' && !!pinRnTxt && pinRnTxt.textContent === 'ТЕСТ-КОНТАКТ' && !document.querySelector('.pin-name-input'), pinRnNow && pinRnNow.pinNames ? pinRnNow.pinNames['1'] : '—');
+    var pinRnEl2 = document.querySelector('g.comp[data-comp="' + pinRnA.id + '"] [data-pinname-edit]');
+    if (pinRnEl2) { pinRnEl2.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true })); await sleep(180); }
+    var pinRnInput2 = document.querySelector('.pin-name-input');
+    if (pinRnInput2) {
+      pinRnInput2.value = 'ОТМЕНА';
+      pinRnInput2.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: 'Escape', code: 'Escape' }));
+      await sleep(250);
+    }
+    check('v1.17.0 (п.1): Esc отменяет переименование контакта (имя не изменилось, поле закрылось)', pinRnNow.pinNames['1'] === 'ТЕСТ-КОНТАКТ' && !document.querySelector('.pin-name-input'), pinRnNow.pinNames['1']);
+
+    /* ---------- п.3: «Провода» без цен и старых текстов; «Цены» в «Документации» ---------- */
+    var wTab3 = document.querySelector('.side.left .side-tab[data-tab="wires"]'); if (wTab3) wTab3.click();
+    await sleep(300);
+    var pal3 = document.getElementById('palette');
+    check('v1.17.0 (п.3): во вкладке «Провода» нет ценника «₽/м», цен на плашках сечений и старых текстов (маркеры/ПВАМ)', pal3.textContent.indexOf('₽') < 0 && pal3.textContent.indexOf('ПВАМ, ТУ') < 0 && pal3.textContent.indexOf('Маркер — цветная метка') < 0 && !pal3.querySelector('.wire-note') && !pal3.querySelector('.wc-price') && !pal3.querySelector('.sec-chip em'), pal3.textContent.slice(0, 80));
+    var mm3 = document.getElementById('mainMenu'), hb3 = document.getElementById('btnLeftToggle');
+    if (hb3) hb3.click(); await sleep(150);
+    var docsT3 = mm3.querySelector('[data-mm-sub-toggle="docs"]'); if (docsT3) docsT3.click(); await sleep(150);
+    var pricesIt3 = mm3.querySelector('[data-mm="doc-prices"]');
+    if (pricesIt3) pricesIt3.click(); await sleep(350);
+    var pm3 = document.getElementById('priceModal');
+    check('v1.17.0 (п.3): в «Документации» есть пункт «Цены» — открывает окно «Цены и наценка»', !!pricesIt3 && !!pm3 && !pm3.hidden && pm3.textContent.indexOf('Цены и наценка') >= 0, pm3 ? pm3.hidden : 'no modal');
+    var pmClose3 = document.getElementById('priceClose'); if (pmClose3) pmClose3.click(); await sleep(250);
+
+    /* ---------- п.4: «Наконечники» и «Концы проводов» — сворачиваемые группы в «Компонентах» ---------- */
+    var libTab4 = document.querySelector('.side.left .side-tab[data-tab="lib"]'); if (libTab4) libTab4.click(); await sleep(250);
+    document.getElementById('search').value = ''; document.getElementById('search').dispatchEvent(new Event('input', { bubbles: true })); await sleep(250);
+    var pal4 = document.getElementById('palette');
+    var lugHead4 = pal4.querySelector('[data-subcat-toggle="cat:Наконечники"]');
+    var wireEndHead4 = pal4.querySelector('[data-subcat-toggle="cat:Концы проводов"]');
+    check('v1.17.0 (п.4): в «Компонентах» «Наконечники» и «Концы проводов» — сворачиваемые группы (шеврон, счётчик 4 и 1)', !!lugHead4 && !!wireEndHead4 && !!lugHead4.querySelector('.pal-subcat-chev svg') && lugHead4.querySelector('.pal-subcat-count').textContent === '4' && wireEndHead4.querySelector('.pal-subcat-count').textContent === '1', lugHead4 ? lugHead4.textContent : 'нет группы');
+    if (lugHead4) lugHead4.click(); await sleep(200);
+    var lugGrp4 = pal4.querySelector('[data-subcat-wrap="cat:Наконечники"]');
+    check('v1.17.0 (п.4): клик по «Наконечникам» сворачивает раздел', !!lugGrp4 && lugGrp4.classList.contains('collapsed') && lugHead4.getAttribute('aria-expanded') === 'false' && lugGrp4.querySelector('.pal-subcat-body').getBoundingClientRect().height === 0, lugGrp4 ? lugGrp4.className : '');
+    var lugHead4b = pal4.querySelector('[data-subcat-toggle="cat:Наконечники"]');
+    if (lugHead4b) lugHead4b.click(); await sleep(200);
+    check('v1.17.0 (п.4): повторный клик разворачивает «Наконечники»', !!lugGrp4 && !lugGrp4.classList.contains('collapsed') && lugGrp4.querySelectorAll('.pal-item').length === 4, lugGrp4 ? lugGrp4.querySelectorAll('.pal-item').length : 0);
+
+    /* ---------- п.5: «Жгуты» → «Материалы жгута» без «Все», 3 сворачиваемые категории ---------- */
+    var vbtnH5 = document.querySelector('.view-btn[data-view="harness"]'); if (vbtnH5) vbtnH5.click();
+    await sleep(600);
+    var hmList5 = document.getElementById('hmList');
+    check('v1.17.0 (п.5): в «Жгутах» вкладки «Все» больше нет', !document.getElementById('hmTabs'), '');
+    var hmHeads5 = hmList5 ? Array.prototype.slice.call(hmList5.querySelectorAll('[data-hm-toggle]')) : [];
+    var hmTitles5 = hmHeads5.map(function (h) { var n = h.querySelector('.pal-subcat-name'); return n ? n.textContent : ''; });
+    check('v1.17.0 (п.5): «Материалы жгута» — три сворачиваемые категории (Термоусадка, Гофра, Обмотка) со счётчиками', hmTitles5.join('|') === 'Термоусадка|Гофра|Обмотка' && hmHeads5.every(function (h) { return !!h.querySelector('.pal-subcat-count') && !!h.querySelector('.pal-subcat-chev svg'); }), hmTitles5.join('|'));
+    var hmHeadCorr5 = hmList5 ? hmList5.querySelector('[data-hm-toggle="hm:corr"]') : null;
+    if (hmHeadCorr5) hmHeadCorr5.click(); await sleep(250);
+    var hmGrp5 = hmList5 ? hmList5.querySelector('[data-hm-group="corr"]') : null;
+    var hmHeadCorr5b = hmList5 ? hmList5.querySelector('[data-hm-toggle="hm:corr"]') : null;
+    check('v1.17.0 (п.5): клик по «Гофре» сворачивает её карточки (aria-expanded=false)', !!hmGrp5 && hmGrp5.classList.contains('collapsed') && !!hmHeadCorr5b && hmHeadCorr5b.getAttribute('aria-expanded') === 'false' && hmGrp5.querySelector('.pal-subcat-body').getBoundingClientRect().height === 0, hmGrp5 ? hmGrp5.className : '');
+    if (hmHeadCorr5b) hmHeadCorr5b.click(); await sleep(250);
+    var hmGrp5b = hmList5 ? hmList5.querySelector('[data-hm-group="corr"]') : null;
+    var hmHeadCorr5c = hmList5 ? hmList5.querySelector('[data-hm-toggle="hm:corr"]') : null;
+    check('v1.17.0 (п.5): повторный клик разворачивает «Гофру»', !!hmGrp5b && !hmGrp5b.classList.contains('collapsed') && !!hmHeadCorr5c && hmHeadCorr5c.getAttribute('aria-expanded') === 'true' && hmGrp5b.querySelectorAll('.hm-card').length >= 2, hmGrp5b ? hmGrp5b.querySelectorAll('.hm-card').length : 0);
+
+    /* ---------- п.6: ПКМ по жгуту — контекстное меню со свойствами и назначением материала ---------- */
+    SW.project.wires.push({ id: 'wv117', a: { c: pinRnA.id, p: '2' }, b: { c: pinRnB.id, p: '2' }, color: '#2e7d32', color2: null, colorName: 'зеленый', gauge: 0.75, label: 'WV117', offset: 0 });
+    SW.project.harness.segments.push({ id: 'hsV117', a: pinRnA.id, b: pinRnB.id });
+    SW.render(); await sleep(450);
+    var hAll6 = Array.prototype.slice.call(document.querySelectorAll('[data-hseg]'));
+    var hSt6 = SW.harness();
+    var hseg6 = hAll6.filter(function (el) { var bb = hSt6.bundleBySeg[el.getAttribute('data-hseg')]; return bb && bb.wires && bb.wires.length; })[0] || hAll6[0];
+    var hseg6Id = hseg6 ? hseg6.getAttribute('data-hseg') : '';
+    if (hseg6) hseg6.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 }));
+    await sleep(300);
+    var hmMenu6 = document.getElementById('compMenu');
+    check('v1.17.0 (п.6): ПКМ по жгуту в «Жгутах» открывает контекстное меню (не окно): свойства + материал жгута', !!hseg6 && !!hmMenu6 && !hmMenu6.hidden && hmMenu6.textContent.indexOf('Жгут') >= 0 && hmMenu6.querySelectorAll('.ctx-kv').length === 5 && hmMenu6.querySelectorAll('.ctx-mat[data-mat]').length >= 5 && !!hmMenu6.querySelector('[data-cm-hlen]') && hmMenu6.textContent.indexOf('Материал жгута') >= 0 && hmMenu6.textContent.indexOf('Вид расчёта плетения') >= 0 && hmMenu6.textContent.indexOf('Удалить') >= 0, hmMenu6 ? hmMenu6.textContent.slice(0, 130) : 'no menu');
+    var hmatBtn6 = hmMenu6 ? hmMenu6.querySelector('.ctx-mat[data-mat]:not(.active)') : null;
+    var hmatId6 = hmatBtn6 ? hmatBtn6.getAttribute('data-mat') : '';
+    if (hmatBtn6) hmatBtn6.click(); await sleep(300);
+    var hb6 = SW.harness().bundleBySeg[hseg6Id];
+    check('v1.17.0 (п.6): клик по материалу в ПКМ-меню сразу назначает его жгуту (и отметка ✓ обновляется)', !!hmatId6 && !!hb6 && hb6.mat === hmatId6 && !!document.querySelector('#compMenu .ctx-mat.active[data-mat="' + hmatId6 + '"]'), hb6 ? hb6.mat : '—');
+    var hlenInp6 = document.querySelector('#compMenu [data-cm-hlen]');
+    if (hlenInp6) { hlenInp6.value = '1.25'; hlenInp6.dispatchEvent(new Event('change', { bubbles: true })); await sleep(300); }
+    var hb6b = SW.harness().bundleBySeg[hseg6Id];
+    check('v1.17.0 (п.6): ручная длина жгута задаётся прямо в ПКМ-меню (1,25 м)', !!hb6b && hb6b.lengthManual === true && Math.abs(hb6b.length - 1.25) < 0.01, hb6b ? hb6b.length : '—');
+    document.body.dispatchEvent(new MouseEvent('click', { bubbles: true })); await sleep(150);
+
+    /* ---------- п.7: левая панель-язычок + главное меню; кнопки шапки убраны ---------- */
+    var vbtnS7 = document.querySelector('.view-btn[data-view="schem"]'); if (vbtnS7) vbtnS7.click(); await sleep(600);
+    var sideDr7 = document.getElementById('btnSideDrawer');
+    var sideDrDisplay7 = sideDr7 ? getComputedStyle(sideDr7).display : '';
+    var sideLeft7 = document.querySelector('.side.left');
+    document.body.classList.remove('left-open'); await sleep(150);
+    var leftHidden7 = getComputedStyle(sideLeft7).display === 'none';
+    if (sideDr7) sideDr7.click(); await sleep(200);
+    var leftShown7 = getComputedStyle(sideLeft7).display !== 'none' && document.body.classList.contains('left-open');
+    var stored7 = ''; try { stored7 = localStorage.getItem('sportwire.leftPanel.v1'); } catch (e) { }
+    check('v1.17.0 (п.7): в «Схеме» язычок скрывает/показывает левую панель (как в «Принципиальной схеме») и запоминает состояние', sideDrDisplay7 === 'flex' && leftHidden7 && leftShown7 && stored7 === '1', sideDrDisplay7 + '|' + leftHidden7 + '|' + leftShown7 + '|' + stored7);
+    if (sideDr7) sideDr7.click(); await sleep(200);
+    var storedOff7 = ''; try { storedOff7 = localStorage.getItem('sportwire.leftPanel.v1'); } catch (e) { }
+    check('v1.17.0 (п.7): повторный клик скрывает панель, состояние «скрыта» сохранено', !document.body.classList.contains('left-open') && storedOff7 === '0', storedOff7);
+    if (sideDr7) sideDr7.click(); await sleep(200);
+
+    var mm7 = document.getElementById('mainMenu');
+    var hb7 = document.getElementById('btnLeftToggle');
+    var mmTitles7 = Array.prototype.map.call(mm7.querySelectorAll('.mm-title'), function (x) { return x.textContent.trim(); });
+    check('v1.17.0 (п.7): главное меню — 4 группы в порядке Проект / Обмен / Отчёты / Приложение', mmTitles7.join('|') === 'Проект|Обмен|Отчёты|Приложение', mmTitles7.join('|'));
+    var topItems7 = Array.prototype.slice.call(mm7.querySelectorAll('.mm-item')).map(function (b) { return b.querySelector('.mm-label').textContent; });
+    check('v1.17.0 (п.7): строки главного меню — 11 пунктов в нужном порядке', topItems7.join('|') === 'Создание проекта|Открытие проекта|Сохранение проекта|Экспорт|Импорт|Проверки|Спецификация|Документация|Печать|Настройки|Профиль', topItems7.join('|'));
+    check('v1.17.0 (п.7): у строк меню есть иконки, разделители групп и горячие клавиши', mm7.querySelectorAll('.mm-item .mm-ico').length === 11 && mm7.querySelectorAll('.mm-sep').length === 3 && mm7.querySelectorAll('.mm-item .mm-key').length === 4, mm7.querySelectorAll('.mm-item .mm-ico').length + '|' + mm7.querySelectorAll('.mm-sep').length);
+    var gone7 = ['btnNew', 'btnOpen', 'btnSave', 'btnSettings', 'btnAccount', 'btnChecksTop', 'btnSpecTop', 'btnPng', 'btnPdf', 'btnPrint', 'btnDocs'];
+    var still7 = gone7.filter(function (id) { return !!document.getElementById(id); });
+    check('v1.17.0 (п.7): кнопки, переехавшие в меню, убраны из верхней панели', still7.length === 0, still7.join(','));
+    var kept7 = ['btnUndo', 'btnRedo', 'btnTheme', 'btnZoomOut', 'btnZoomIn', 'btnFit', 'btnAi', 'btnBraid'];
+    var missing7 = kept7.filter(function (id) { return !document.getElementById(id); });
+    check('v1.17.0 (п.7): в шапке остались отмена/повтор, тема, зум, ИИ-помощник, «Плетение»', missing7.length === 0, missing7.join(','));
+    if (hb7) hb7.click(); await sleep(150);
+    check('v1.17.0 (п.7): три полоски открывают главное меню', !mm7.hidden && hb7.getAttribute('aria-expanded') === 'true', mm7.hidden);
+    var expT7 = mm7.querySelector('[data-mm-sub-toggle="export"]'); if (expT7) expT7.click(); await sleep(150);
+    var expItems7 = Array.prototype.slice.call(mm7.querySelectorAll('.mm-sub[data-mm-sub="export"] [data-mm]')).map(function (b) { return b.textContent.trim(); });
+    check('v1.17.0 (п.7): подменю «Экспорт» — PNG, PDF, Печать, файл проекта (.swproj)', expItems7.join('|') === 'PNG|PDF|Печать|Файл проекта (.swproj)', expItems7.join('|'));
+    var impT7 = mm7.querySelector('[data-mm-sub-toggle="import"]'); if (impT7) impT7.click(); await sleep(150);
+    var impItems7 = Array.prototype.slice.call(mm7.querySelectorAll('.mm-sub[data-mm-sub="import"] [data-mm]')).map(function (b) { return b.textContent.trim(); });
+    check('v1.17.0 (п.7): подменю «Импорт» — файл проекта и список проводов', impItems7.length === 2 && impItems7[0].indexOf('.swproj') >= 0 && impItems7[1].indexOf('проводов') >= 0, impItems7.join('|'));
+    var docsT7 = mm7.querySelector('[data-mm-sub-toggle="docs"]'); if (docsT7) docsT7.click(); await sleep(150);
+    var docItems7 = Array.prototype.slice.call(mm7.querySelectorAll('.mm-sub[data-mm-sub="docs"] [data-mm]')).map(function (b) { return b.textContent.trim(); });
+    check('v1.17.0 (п.7): подменю «Документация» — Нарезка, Сборка, Ревизии, Цены', docItems7.join('|') === 'Нарезка|Сборка|Ревизии|Цены', docItems7.join('|'));
+    var chkIt7 = mm7.querySelector('[data-mm="checks"]'); if (chkIt7) chkIt7.click(); await sleep(250);
+    check('v1.17.0 (п.7): пункт «Проверки» в меню открывает правую панель проверок; меню закрывается', SW.state.rightTab === 'checks' && document.body.classList.contains('right-open') && mm7.hidden, SW.state.rightTab);
+    if (hb7) hb7.click(); await sleep(150);
+    var setIt7 = mm7.querySelector('[data-mm="settings"]'); if (setIt7) setIt7.click(); await sleep(350);
+    var stModal7 = document.getElementById('settingsModal');
+    check('v1.17.0 (п.7): пункт «Настройки» в меню открывает окно настроек', !!stModal7 && !stModal7.hidden, stModal7 ? stModal7.hidden : 'no modal');
+
+    /* ---------- п.8: двойной клик по версии в «Настройках» → «Что нового» + история версий ---------- */
+    var stVer8 = document.getElementById('stVersion');
+    check('v1.17.0 (п.8): в «Настройках» показана версия приложения', !!stVer8 && stVer8.textContent.indexOf('версия') >= 0 && stVer8.textContent.indexOf('1.17.0') >= 0, stVer8 ? stVer8.textContent : '');
+    if (stVer8) stVer8.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }));
+    await sleep(350);
+    var wn8 = document.getElementById('whatsNewModal');
+    var wnBody8 = document.getElementById('wnBody');
+    var wnSecs8 = wnBody8 ? wnBody8.querySelectorAll('.wn-sec') : [];
+    check('v1.17.0 (п.8): двойной клик по версии открывает окно «Что нового» — описание текущей версии и история версий', !!wn8 && !wn8.hidden && wnSecs8.length >= 15 && wnBody8.textContent.indexOf('1.17.0') >= 0 && wnBody8.textContent.indexOf('1.16.0') >= 0 && wnBody8.querySelectorAll('.wn-list li').length >= 40 && !!wnBody8.querySelector('.wn-badge'), wnSecs8.length + ' секций');
+    check('v1.17.0 (п.8): в «Что нового» подробно расписано, что добавлено и исправлено в 1.17.0', wnBody8.textContent.indexOf('главное меню') >= 0 && wnBody8.textContent.indexOf('Маркеры') >= 0 && wnBody8.textContent.indexOf('Переименование контакта') >= 0, '');
+    var wnDone8 = document.getElementById('wnDone'); if (wnDone8) wnDone8.click(); await sleep(200);
+    check('v1.17.0 (п.8): окно «Что нового» закрывается кнопкой «Закрыть»', wn8.hidden === true, wn8.hidden);
+    if (stVer8) stVer8.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true })); await sleep(250);
+    document.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: 'Escape', code: 'Escape' })); await sleep(250);
+    check('v1.17.0 (п.8): окно «Что нового» закрывается по Esc', wn8.hidden === true, wn8.hidden);
+    var stDone8 = document.getElementById('stDone'); if (stDone8) stDone8.click(); await sleep(250);
+    check('v1.17.0 (п.8): окно «Настройки» закрывается, всё возвращается к работе', stModal7.hidden === true, stModal7.hidden);
   } catch (e) {
     fail++; out.push('EXCEPTION ' + (e && e.stack ? e.stack : e));
   }

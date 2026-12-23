@@ -11,7 +11,7 @@
 <div id="app">
 
   <header class="topbar">
-    <button class="icon-btn" id="btnLeftToggle" title="Компоненты — показать/скрыть панель">
+    <button class="icon-btn" id="btnLeftToggle" title="Главное меню" aria-label="Главное меню" aria-haspopup="true" aria-expanded="false">
       <svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
     </button>
     <div class="brand">
@@ -41,16 +41,6 @@
     <button class="btn ai-open-btn" id="btnAi" title="ИИ-помощник — создать компонент по описанию (по образцу PDM30, Link G4X Fury, TE 2389578-1)"><span class="ai-spark">✦</span> ИИ-помощник</button>
 
     <div class="tb-group">
-      <button class="icon-btn" id="btnNew" title="Создать проект — менеджер проектов (Ctrl+N)">
-        <svg viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></svg>
-      </button>
-      <button class="icon-btn" id="btnOpen" title="Открыть проект — галерея проектов (Ctrl+O)">
-        <svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
-      </button>
-      <button class="icon-btn" id="btnSave" title="Сохранить проект (Ctrl+S)">
-        <svg viewBox="0 0 24 24"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><path d="M17 21v-8H7v8M7 3v5h8"/></svg>
-      </button>
-      <span class="tb-sep"></span>
       <button class="icon-btn" id="btnUndo" title="Отменить (Ctrl+Z)">
         <svg viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h11a4 4 0 0 1 0 8h-1"/></svg>
       </button>
@@ -66,22 +56,6 @@
         <svg class="theme-ico-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>
         <svg class="theme-ico-moon" viewBox="0 0 24 24"><path d="M21 12.8A8.5 8.5 0 1 1 11.2 3a6.7 6.7 0 0 0 9.8 9.8z"/></svg>
       </button>
-      <button class="icon-btn settings-btn" id="btnSettings" title="Настройки приложения" aria-label="Настройки приложения">
-        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.88l.06.06-2.83 2.83-.06-.06a1.7 1.7 0 0 0-1.88-.34 1.7 1.7 0 0 0-1.03 1.56V21h-4v-.09A1.7 1.7 0 0 0 8.97 19.3a1.7 1.7 0 0 0-1.88.34l-.06.06-2.83-2.83.06-.06A1.7 1.7 0 0 0 4.7 15 1.7 1.7 0 0 0 3.13 14H3v-4h.09A1.7 1.7 0 0 0 4.7 8.97a1.7 1.7 0 0 0-.34-1.88l-.06-.06 2.83-2.83.06.06A1.7 1.7 0 0 0 9.07 4.7 1.7 1.7 0 0 0 10.1 3.13V3h4v.09a1.7 1.7 0 0 0 1.03 1.56 1.7 1.7 0 0 0 1.88-.34l.06-.06 2.83 2.83-.06.06A1.7 1.7 0 0 0 19.3 9.07a1.7 1.7 0 0 0 1.57 1.03H21v4h-.09A1.7 1.7 0 0 0 19.4 15z"/></svg>
-      </button>
-      <button class="icon-btn account-btn" id="btnAccount" title="Войти или создать учётную запись" aria-label="Учётная запись">
-        <svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-6.5 8-6.5s8 2.5 8 6.5"/></svg>
-      </button>
-    </div>
-
-    <div class="tb-group">
-      <button class="icon-btn" id="btnChecksTop" title="Проверки">
-        <svg viewBox="0 0 24 24"><path d="M12 3l7 3v6c0 4-3 7-7 9-4-2-7-5-7-9V6z"/><path d="M8.5 12l2.5 2.5 4.5-5"/></svg>
-      </button>
-      <button class="icon-btn" id="btnSpecTop" title="Спецификация">
-        <svg viewBox="0 0 24 24"><path d="M8 6h11M8 12h11M8 18h11"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/></svg>
-      </button>
-    </div>
 
     <div class="tb-group zoom-group">
       <button class="icon-btn small" id="btnZoomOut" title="Уменьшить">
@@ -96,20 +70,51 @@
       </button>
     </div>
 
-    <div class="tb-group export-group">
-      <button class="btn ghost" id="btnPng" title="Экспорт схемы в PNG">PNG</button>
-      <button class="btn ghost" id="btnPdf" title="Экспорт схемы в PDF">PDF</button>
-      <button class="icon-btn" id="btnPrint" title="Печать (Ctrl+P)">
-        <svg viewBox="0 0 24 24"><path d="M6 9V3h12v6M6 18H4a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="7" rx="1"/></svg>
-      </button>
-      <button class="btn ghost docs-btn" id="btnDocs" type="button" aria-haspopup="true" aria-expanded="false" title="Нарезка, сборка, ревизии">Документы <span class="docs-caret">▾</span></button>
-    </div>
   </header>
 
-  <div id="docsMenu" class="tb-menu" hidden role="menu" aria-label="Нарезка, сборка, ревизии">
+  <div id="docsMenu" class="tb-menu" hidden role="menu" aria-label="Нарезка, сборка, ревизии, цены">
     <button type="button" class="tb-menu-item" data-docs-tab="cutlist" role="menuitem"><b>Нарезка</b><i>Лист нарезки проводов</i></button>
     <button type="button" class="tb-menu-item" data-docs-tab="build" role="menuitem"><b>Сборка</b><i>Чек-лист сборки жгута</i></button>
     <button type="button" class="tb-menu-item" data-docs-tab="revs" role="menuitem"><b>Ревизии</b><i>Снимки и откат проекта</i></button>
+    <button type="button" class="tb-menu-item" data-docs-tab="prices" role="menuitem"><b>Цены</b><i>Прайс проводов, материалов и комплектующих</i></button>
+  </div>
+
+
+  <div id="mainMenu" class="tb-menu mm-menu" hidden role="menu" aria-label="Главное меню">
+    <div class="mm-title">Проект</div>
+    <button type="button" class="mm-item" data-mm="new" role="menuitem"><svg class="mm-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zM14 3v5h5"/></svg><span class="mm-label">Создание проекта</span><span class="mm-key">Ctrl+N</span></button>
+    <button type="button" class="mm-item" data-mm="open" role="menuitem"><svg class="mm-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><span class="mm-label">Открытие проекта</span><span class="mm-key">Ctrl+O</span></button>
+    <button type="button" class="mm-item" data-mm="save" role="menuitem"><svg class="mm-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2zM17 21v-8H7v8M7 3v5h8"/></svg><span class="mm-label">Сохранение проекта</span><span class="mm-key">Ctrl+S</span></button>
+    <div class="mm-sep"></div>
+    <div class="mm-title">Обмен</div>
+    <button type="button" class="mm-item mm-sub-parent" data-mm-sub-toggle="export" aria-expanded="false" role="menuitem"><svg class="mm-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12M7 8l5-5 5 5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></svg><span class="mm-label">Экспорт</span><span class="mm-chev">▸</span></button>
+    <div class="mm-sub" data-mm-sub="export" hidden>
+      <button type="button" class="mm-subitem" data-mm="export-png" role="menuitem">PNG</button>
+      <button type="button" class="mm-subitem" data-mm="export-pdf" role="menuitem">PDF</button>
+      <button type="button" class="mm-subitem" data-mm="export-print" role="menuitem">Печать</button>
+      <button type="button" class="mm-subitem" data-mm="export-project" role="menuitem">Файл проекта (.swproj)</button>
+    </div>
+    <button type="button" class="mm-item mm-sub-parent" data-mm-sub-toggle="import" aria-expanded="false" role="menuitem"><svg class="mm-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V3M7 10l5 5 5-5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></svg><span class="mm-label">Импорт</span><span class="mm-chev">▸</span></button>
+    <div class="mm-sub" data-mm-sub="import" hidden>
+      <button type="button" class="mm-subitem" data-mm="import-project" role="menuitem">Файл проекта (.swproj)</button>
+      <button type="button" class="mm-subitem" data-mm="import-wires" role="menuitem">Список проводов (CSV / Excel)</button>
+    </div>
+    <div class="mm-sep"></div>
+    <div class="mm-title">Отчёты</div>
+    <button type="button" class="mm-item" data-mm="checks" role="menuitem"><svg class="mm-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 3v6c0 4-3 7-7 9-4-2-7-5-7-9V6zM8.5 12l2.5 2.5 4.5-5"/></svg><span class="mm-label">Проверки</span></button>
+    <button type="button" class="mm-item" data-mm="spec" role="menuitem"><svg class="mm-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6h11M8 12h11M8 18h11M4 6h.01M4 12h.01M4 18h.01"/></svg><span class="mm-label">Спецификация</span></button>
+    <button type="button" class="mm-item mm-sub-parent" data-mm-sub-toggle="docs" aria-expanded="false" role="menuitem"><svg class="mm-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3h8l4 4v14H8zM16 3v5h5M11 13h6M11 17h6"/></svg><span class="mm-label">Документация</span><span class="mm-chev">▸</span></button>
+    <div class="mm-sub" data-mm-sub="docs" hidden>
+      <button type="button" class="mm-subitem" data-mm="doc-cutlist" role="menuitem">Нарезка</button>
+      <button type="button" class="mm-subitem" data-mm="doc-build" role="menuitem">Сборка</button>
+      <button type="button" class="mm-subitem" data-mm="doc-revs" role="menuitem">Ревизии</button>
+      <button type="button" class="mm-subitem" data-mm="doc-prices" role="menuitem">Цены</button>
+    </div>
+    <button type="button" class="mm-item" data-mm="print" role="menuitem"><svg class="mm-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9V3h12v6M6 18H4a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2h-2M6 14h12v7H6z"/></svg><span class="mm-label">Печать</span><span class="mm-key">Ctrl+P</span></button>
+    <div class="mm-sep"></div>
+    <div class="mm-title">Приложение</div>
+    <button type="button" class="mm-item" data-mm="settings" role="menuitem"><svg class="mm-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM19.4 15a1.7 1.7 0 0 0 .34 1.88l.06.06-2.83 2.83-.06-.06a1.7 1.7 0 0 0-1.88-.34 1.7 1.7 0 0 0-1.03 1.56V21h-4v-.09A1.7 1.7 0 0 0 8.97 19.3a1.7 1.7 0 0 0-1.88.34l-.06.06-2.83-2.83.06-.06A1.7 1.7 0 0 0 4.7 15 1.7 1.7 0 0 0 3.13 14H3v-4h.09A1.7 1.7 0 0 0 4.7 8.97a1.7 1.7 0 0 0-.34-1.88l-.06-.06 2.83-2.83.06.06A1.7 1.7 0 0 0 9.07 4.7 1.7 1.7 0 0 0 10.1 3.13V3h4v.09a1.7 1.7 0 0 0 1.03 1.56 1.7 1.7 0 0 0 1.88-.34l.06-.06 2.83 2.83-.06.06A1.7 1.7 0 0 0 19.3 9.07a1.7 1.7 0 0 0 1.57 1.03H21v4h-.09A1.7 1.7 0 0 0 19.4 15z"/></svg><span class="mm-label">Настройки</span></button>
+    <button type="button" class="mm-item" data-mm="profile" role="menuitem"><svg class="mm-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM4 21c0-4 3.6-6.5 8-6.5s8 2.5 8 6.5"/></svg><span class="mm-label">Профиль</span></button>
   </div>
 
   <main class="layout">
@@ -149,12 +154,6 @@
           <svg viewBox="0 0 24 24" class="search-ico"><circle cx="11" cy="11" r="7"/><path d="m16.5 16.5 4 4"/></svg>
           <input id="hmSearch" placeholder="Поиск материалов" spellcheck="false">
         </div>
-        <div class="hm-tabs" id="hmTabs" role="tablist" aria-label="Категории материалов">
-          <button class="hm-tab active" type="button" data-hm-cat="all">Все</button>
-          <button class="hm-tab" type="button" data-hm-cat="shrink">Термоусадка</button>
-          <button class="hm-tab" type="button" data-hm-cat="corr">Гофра</button>
-          <button class="hm-tab" type="button" data-hm-cat="wrap">Обмотка</button>
-        </div>
         <div id="hmList" class="hm-list scroll"></div>
         <div class="hm-foot">Справочник материалов для сборки жгутов. Нажмите на карточку, чтобы увидеть размеры и применение.</div>
       </div>
@@ -192,6 +191,10 @@
       <button class="p-drawer-tab" id="btnPrincipalDrawer" type="button" title="Скрыть панель листов и устройств" aria-label="Показать или скрыть панель листов и устройств">
         <svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>
       </button>
+
+    <button class="p-drawer-tab side-drawer-tab" id="btnSideDrawer" type="button" title="Скрыть / показать левую панель" aria-label="Показать или скрыть левую панель">
+      <svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>
+    </button>
 
       <div class="empty-state" id="emptyState">
         <div class="empty-card">
@@ -244,7 +247,7 @@
     <div class="status-right">
       <span id="statSave" class="save-ind">Автосохранение включено</span>
       <span class="dot-sep"></span>
-      <span id="statVersion" class="ver-chip" title="Версия SportWire Studio">v1.16.0</span>
+      <span id="statVersion" class="ver-chip" title="Версия SportWire Studio">v1.17.0</span>
       <span class="dot-sep"></span>
       <span id="statZoom">100%</span>
     </div>
@@ -597,7 +600,7 @@
     </div>
     <div class="st-foot">
       <button class="btn ghost st-reset" id="stReset" type="button">Сбросить настройки</button>
-      <div class="st-version" id="stVersion">SportWire Studio · версия 1.16.0</div>
+      <div class="st-version" id="stVersion" title="Двойной клик — что нового и история версий">SportWire Studio · версия 1.17.0</div>
       <div class="st-foot-actions">
         <button class="btn primary" id="stDone" type="button">Готово</button>
       </div>
@@ -693,6 +696,25 @@
 <input type="file" id="bgInput" accept="image/*" hidden>
 <div id="toasts" class="toasts"></div>
 <div id="ghost" class="ghost" hidden></div>
+
+<div id="whatsNewModal" class="modal" hidden>
+  <div class="modal-card wn-card">
+    <div class="st-head">
+      <div>
+        <h3 id="wnTitle">Что нового</h3>
+        <p class="modal-sub">Подробно — что добавлено и что исправлено в новой версии, и история версий SportWire Studio.</p>
+      </div>
+      <button class="icon-btn st-close" id="wnClose" type="button" title="Закрыть (Esc)">×</button>
+    </div>
+    <div class="st-body wn-body scroll" id="wnBody"></div>
+    <div class="st-foot">
+      <div class="st-version" id="wnVer"></div>
+      <div class="st-foot-actions">
+        <button class="btn primary" id="wnDone" type="button">Закрыть</button>
+      </div>
+    </div>
+  </div>
+</div>
 
 <div id="compMenu" class="ctx-menu" hidden></div>
   <input type="file" id="compPhoto" accept="image/*" hidden>
