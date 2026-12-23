@@ -195,7 +195,7 @@
             <button class="btn ghost" id="btnBlank">Начать с пустого листа</button>
           </div>
           <div class="empty-hints">
-            <span><b>Пробел</b> панорама</span><span><b>Колесо</b> масштаб</span><span><b>Двойной клик</b> по проводу — изгиб</span>
+            <span><b>Пробел</b> панорама</span><span><b>Колесо</b> масштаб</span><span><b>Двойной клик</b> по проводу — изгиб</span><span><b>W</b> провода</span><span><b>V</b> выбор</span>
           </div>
         </div>
       </div>
@@ -234,11 +234,13 @@
       <span id="statCoords">x 0 · y 0</span>
       <span class="dot-sep"></span>
       <span id="statCounts">0 компонентов · 0 проводов</span>
+      <span class="dot-sep"></span>
+      <span id="statMode" class="mode-chip" role="button" tabindex="0" title="Режим мыши (клавиши W / V): W — подключение проводов, компоненты не двигаются; V — выбор и перемещение, трассировка отключена, провода можно тянуть и изгибать">V · выбор</span>
     </div>
     <div class="status-right">
       <span id="statSave" class="save-ind">Автосохранение включено</span>
       <span class="dot-sep"></span>
-      <span id="statVersion" class="ver-chip" title="Версия SportWire Studio">v1.9.0</span>
+      <span id="statVersion" class="ver-chip" title="Версия SportWire Studio">v1.10.0</span>
       <span class="dot-sep"></span>
       <span id="statZoom">100%</span>
     </div>
@@ -589,7 +591,7 @@
     </div>
     <div class="st-foot">
       <button class="btn ghost st-reset" id="stReset" type="button">Сбросить настройки</button>
-      <div class="st-version" id="stVersion">SportWire Studio · версия 1.9.0</div>
+      <div class="st-version" id="stVersion">SportWire Studio · версия 1.10.0</div>
       <div class="st-foot-actions">
         <button class="btn primary" id="stDone" type="button">Готово</button>
       </div>

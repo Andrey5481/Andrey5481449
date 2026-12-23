@@ -196,7 +196,7 @@
             <button class="btn ghost" id="btnBlank">Начать с пустого листа</button>
           </div>
           <div class="empty-hints">
-            <span><b>Пробел</b> панорама</span><span><b>Колесо</b> масштаб</span><span><b>Двойной клик</b> по проводу — изгиб</span>
+            <span><b>Пробел</b> панорама</span><span><b>Колесо</b> масштаб</span><span><b>Двойной клик</b> по проводу — изгиб</span><span><b>W</b> провода</span><span><b>V</b> выбор</span>
           </div>
         </div>
       </div>
@@ -235,11 +235,13 @@
       <span id="statCoords">x 0 · y 0</span>
       <span class="dot-sep"></span>
       <span id="statCounts">0 компонентов · 0 проводов</span>
+      <span class="dot-sep"></span>
+      <span id="statMode" class="mode-chip" role="button" tabindex="0" title="Режим мыши (клавиши W / V): W — подключение проводов, компоненты не двигаются; V — выбор и перемещение, трассировка отключена, провода можно тянуть и изгибать">V · выбор</span>
     </div>
     <div class="status-right">
       <span id="statSave" class="save-ind">Автосохранение включено</span>
       <span class="dot-sep"></span>
-      <span id="statVersion" class="ver-chip" title="Версия SportWire Studio">v1.9.0</span>
+      <span id="statVersion" class="ver-chip" title="Версия SportWire Studio">v1.10.0</span>
       <span class="dot-sep"></span>
       <span id="statZoom">100%</span>
     </div>
@@ -590,7 +592,7 @@
     </div>
     <div class="st-foot">
       <button class="btn ghost st-reset" id="stReset" type="button">Сбросить настройки</button>
-      <div class="st-version" id="stVersion">SportWire Studio · версия 1.9.0</div>
+      <div class="st-version" id="stVersion">SportWire Studio · версия 1.10.0</div>
       <div class="st-foot-actions">
         <button class="btn primary" id="stDone" type="button">Готово</button>
       </div>
@@ -1414,6 +1416,88 @@
     var wiresSel = getComputedStyle(document.querySelector('#layerWires')).getPropertyValue('--sel').trim();
     check('v1.9.0: в светлой теме выделение белое + фильтр инверсии → чёрный; в слое проводов --sel явно чёрный', selStrokeL === 'rgb(255, 255, 255)' && bodyFilter.indexOf('invert(1)') >= 0 && wiresSel === '#000000', selStrokeL + ' | ' + bodyFilter.slice(0, 40) + ' | ' + wiresSel);
     SW.setTheme('dark'); await sleep(450);
+
+    /* ---------- v1.10.0: режимы мыши W (провода) / V (выбор и перемещение) ---------- */
+    var modeBoard = document.getElementById('board');
+    var _spc0 = modeBoard.setPointerCapture, _rpc0 = modeBoard.releasePointerCapture;
+    modeBoard.setPointerCapture = function () { }; modeBoard.releasePointerCapture = function () { };
+    function modeEv(el2, type, x2, y2, extra) {
+      var o = { bubbles: true, cancelable: true, button: 0, buttons: type === 'pointerup' ? 0 : 1, clientX: x2, clientY: y2, pointerId: 1, pointerType: 'mouse', isPrimary: true };
+      if (extra) for (var k in extra) o[k] = extra[k];
+      el2.dispatchEvent(new PointerEvent(type, o));
+    }
+    function modeKey(code, k) { document.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, code: code, key: k })); }
+    function modeCenter(e2) { var r2 = e2.getBoundingClientRect(); return { x: r2.left + r2.width / 2, y: r2.top + r2.height / 2 }; }
+    var mTabLib = document.querySelector('.side.left .side-tab[data-tab="lib"]'); if (mTabLib) mTabLib.click();
+    SW.state.viewMode = 'schem'; SW.state.sel = {}; SW.render(); await sleep(150);
+    var mca = SW.addComponent('custom_corsa_856', 300, 700);
+    var mcb = SW.addComponent('custom_corsa_1128', 800, 700);
+    SW.state.sel = {}; SW.render(); SW.fit(); await sleep(350);
+    check('v1.10.0: по умолчанию режим V (выбор), в статус-баре есть индикатор режима', SW.state.mouseMode === 'select' && !!document.getElementById('statMode') && document.getElementById('statMode').textContent.indexOf('V') >= 0, SW.state.mouseMode);
+    modeKey('KeyW', 'w'); await sleep(180);
+    check('v1.10.0: клавиша W включает режим проводов (mm-wire, статус «W · провода», подсказка видна)', SW.state.mouseMode === 'wire' && document.body.classList.contains('mm-wire') && document.getElementById('statMode').textContent.indexOf('W') >= 0 && document.getElementById('wireHint').hidden === false, SW.state.mouseMode + '|' + document.getElementById('statMode').textContent);
+    var gaM = document.querySelector('g.comp[data-comp="' + mca.id + '"]');
+    var rcM = modeCenter(gaM); var xM0 = mca.x, yM0 = mca.y;
+    modeEv(gaM, 'pointerdown', rcM.x, rcM.y); await sleep(25);
+    modeEv(modeBoard, 'pointermove', rcM.x + 70, rcM.y + 40); await sleep(25);
+    modeEv(modeBoard, 'pointerup', rcM.x + 70, rcM.y + 40); await sleep(150);
+    check('v1.10.0: в режиме W компонент не перетаскивается мышью', mca.x === xM0 && mca.y === yM0, mca.x + ',' + mca.y);
+    var pinM1 = document.querySelector('g.comp[data-comp="' + mca.id + '"] [data-pin="1"]');
+    var pinM2 = document.querySelector('g.comp[data-comp="' + mcb.id + '"] [data-pin="1"]');
+    var wcM = SW.project.wires.length;
+    var pcM1 = modeCenter(pinM1), pcM2 = modeCenter(pinM2);
+    modeEv(pinM1, 'pointerdown', pcM1.x, pcM1.y); await sleep(70);
+    var md1 = !!SW.state.wireDraft;
+    modeEv(modeBoard, 'pointerup', pcM1.x, pcM1.y); await sleep(70);
+    modeEv(pinM2, 'pointerdown', pcM2.x, pcM2.y); await sleep(90);
+    modeEv(modeBoard, 'pointerup', pcM2.x, pcM2.y); await sleep(150);
+    var wNewM = SW.project.wires[SW.project.wires.length - 1];
+    check('v1.10.0: в режиме W клик по контакту начинает провод, клик по второму контакту создаёт провод', md1 && SW.project.wires.length === wcM + 1 && !!wNewM && wNewM.a.c === mca.id && wNewM.b.c === mcb.id, md1 + ' ' + wcM + '->' + SW.project.wires.length);
+    modeKey('KeyV', 'v'); await sleep(180);
+    check('v1.10.0: клавиша V включает режим выбора (mm-select, статус «V · выбор», подсказка скрыта)', SW.state.mouseMode === 'select' && document.body.classList.contains('mm-select') && document.getElementById('statMode').textContent.indexOf('V') >= 0 && document.getElementById('wireHint').hidden === true, SW.state.mouseMode + '|' + document.getElementById('statMode').textContent);
+    var gaM2 = document.querySelector('g.comp[data-comp="' + mca.id + '"]');
+    var rcM2 = modeCenter(gaM2); var xM1 = mca.x, yM1 = mca.y;
+    modeEv(gaM2, 'pointerdown', rcM2.x, rcM2.y); await sleep(35);
+    modeEv(modeBoard, 'pointermove', rcM2.x + 60, rcM2.y + 30); await sleep(35);
+    modeEv(modeBoard, 'pointerup', rcM2.x + 60, rcM2.y + 30); await sleep(150);
+    check('v1.10.0: в режиме V компонент перетаскивается мышью', mca.x !== xM1 || mca.y !== yM1, mca.x + ',' + mca.y);
+    var pinM3 = document.querySelector('g.comp[data-comp="' + mca.id + '"] [data-pin="2"]');
+    var pcM3 = modeCenter(pinM3);
+    modeEv(pinM3, 'pointerdown', pcM3.x, pcM3.y); await sleep(70);
+    var mdV = SW.state.wireDraft === null && SW.state.drag && SW.state.drag.type === 'comp';
+    modeEv(modeBoard, 'pointerup', pcM3.x, pcM3.y); await sleep(120);
+    check('v1.10.0: в режиме V клик по контакту не начинает трассировку — выделяет/тянет компонент', mdV, SW.state.wireDraft ? 'draft' : 'no-draft');
+    // V: провод можно сдвинуть
+    var wMM = SW.project.wires[SW.project.wires.length - 1];
+    var offM0 = wMM.offset || 0;
+    var wgM = document.querySelector('[data-wire="' + wMM.id + '"]');
+    if (wgM) {
+      var wrM = modeCenter(wgM);
+      modeEv(wgM, 'pointerdown', wrM.x, wrM.y); await sleep(40);
+      modeEv(modeBoard, 'pointermove', wrM.x + 30, wrM.y); await sleep(40);
+      modeEv(modeBoard, 'pointermove', wrM.x + 60, wrM.y); await sleep(40);
+      modeEv(modeBoard, 'pointerup', wrM.x + 60, wrM.y); await sleep(150);
+    }
+    check('v1.10.0: в режиме V провод можно сдвинуть мышью (offset меняется), концы не меняются', !!wgM && (wMM.offset || 0) !== offM0 && wMM.a.c === mca.id && wMM.a.p === '1' && wMM.b.c === mcb.id && wMM.b.p === '1', offM0 + '->' + (wMM.offset || 0));
+    // V: излом двойным кликом
+    var wgM2 = document.querySelector('[data-wire="' + wMM.id + '"]');
+    var lpM = null;
+    if (wgM2) {
+      var pthM = wgM2.querySelectorAll('path');
+      for (var iM = 0; iM < pthM.length; iM++) { try { if (pthM[iM].getTotalLength() > 10) { lpM = pthM[iM]; break; } } catch (eM) { } }
+    }
+    if (lpM) {
+      var ppM = lpM.getPointAtLength(lpM.getTotalLength() * 0.5).matrixTransform(document.getElementById('viewport').getScreenCTM());
+      wgM2.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true, button: 0, clientX: ppM.x, clientY: ppM.y }));
+      await sleep(150);
+      var draftM = !!SW.state.bendDraft;
+      modeEv(modeBoard, 'pointerdown', ppM.x + 20, ppM.y + 25); await sleep(180);
+      check('v1.10.0: в режиме V двойной клик по проводу создаёт излом (концы провода те же)', draftM && (wMM.bends || []).length === 1 && wMM.a.c === mca.id && wMM.a.p === '1' && wMM.b.c === mcb.id && wMM.b.p === '1', draftM + ' bends=' + (wMM.bends || []).length);
+    } else {
+      check('v1.10.0: в режиме V двойной клик по проводу создаёт излом (концы провода те же)', false, 'no wire path');
+    }
+    modeBoard.setPointerCapture = _spc0; modeBoard.releasePointerCapture = _rpc0;
+    SW.state.sel = {}; SW.state.wireDraft = null; SW.state.drag = null; SW.render(); await sleep(120);
   } catch (e) {
     fail++; out.push('EXCEPTION ' + (e && e.stack ? e.stack : e));
   }

@@ -5,7 +5,7 @@
 
   /* Версия приложения. Должна совпадать с тегом релиза на GitHub (vX.Y.Z).
      Это единственный источник версии: build.ps1 и заголовок окна читают её отсюда. */
-  var APP_VERSION = '1.9.0';
+  var APP_VERSION = '1.10.0';
 
   var SVGNS = 'http://www.w3.org/2000/svg';
   var KEY = 'sportwire.autosave.v1';
@@ -108,6 +108,7 @@
   var currentAccount = null;
   var state = {
     tool: 'select',
+    mouseMode: 'select', /* v1.10.0: 'select' (V) — выбор/перемещение; 'wire' (W) — подключение проводов */
     viewMode: 'schem',
     zoom: 1,
     pan: { x: 80, y: 80 },
@@ -4941,6 +4942,7 @@ function wireBends(w) {
   }
   function d3Down(e) {
     var boxEl = e.target.closest ? e.target.closest('[data-d3comp]') : null;
+    if (boxEl && state.mouseMode === 'wire') boxEl = null; /* W: компоненты в 3D не двигаем — только обзор */
     if (boxEl) {
       var id = boxEl.getAttribute('data-d3comp');
       if (e.shiftKey) { if (state.sel[id]) delete state.sel[id]; else state.sel[id] = true; }
@@ -5543,11 +5545,50 @@ function wireBends(w) {
     board.classList.toggle('tool-wire', t === 'wire');
     board.classList.toggle('tool-point', t === 'point');
     board.classList.toggle('tool-pan', t === 'pan');
-    $('#wireHint').hidden = t !== 'wire';
-    if (t === 'wire') updateWireHint();
+    $('#wireHint').hidden = t !== 'wire' && state.mouseMode !== 'wire';
+    if (t === 'wire' || state.mouseMode === 'wire') updateWireHint();
     if (t !== 'wire' && state.wireDraft) state.wireDraft = null;
     if (t !== 'wire') state.harnessDraft = null;
     renderOverlay();
+  }
+  /* v1.10.0: два режима мыши — W (провода/подключения) и V (выбор/перемещение).
+     W: работают только провода и контакты; компоненты/блоки/узлы жгута не двигаются.
+     V: компоненты двигаются везде; трассировка и перепривязка к контактам выключены;
+        провода можно тянуть (смещать) и делать изломы. */
+  function updateMouseModeUi() {
+    var wire = state.mouseMode === 'wire';
+    document.body.classList.toggle('mm-wire', wire);
+    document.body.classList.toggle('mm-select', !wire);
+    var chip = document.getElementById('statMode');
+    if (chip) {
+      chip.textContent = wire ? 'W · провода' : 'V · выбор';
+      chip.classList.toggle('wire', wire);
+    }
+    var wh = document.getElementById('wireHint');
+    if (wh) {
+      wh.hidden = !wire;
+      if (wire) updateWireHint();
+    }
+  }
+  function setMouseMode(m) {
+    m = m === 'wire' ? 'wire' : 'select';
+    if (state.mouseMode === m) { updateMouseModeUi(); return; }
+    state.mouseMode = m;
+    state.drag = null;
+    state.lugRot = null;
+    state.wireDraft = null;
+    state.wireTarget = null;
+    state.hover = null;
+    state.harnessDraft = null;
+    state.harnessClickCandidate = null;
+    state.principalDraft = null;
+    state.principalHoverEdge = null;
+    state.principalBreakHover = null;
+    state.principalLinkHover = null;
+    boardEl.classList.remove('panning');
+    updateMouseModeUi();
+    try { renderAll(); } catch (e) { }
+    try { toast(m === 'wire' ? 'Режим W — подключение проводов: компоненты не двигаются' : 'Режим V — выбор и перемещение: трассировка отключена, провода можно тянуть и изгибать', 'ok'); } catch (e) { }
   }
   function zoomBy(factor, sx, sy) {
     /* в форме жгута «показать всё» может дать < 20 % (длинный жгут на A4-панелях) — не подскакиваем при первом «+» */
@@ -5729,6 +5770,9 @@ function wireBends(w) {
     if (e.target.closest && e.target.closest('[data-flip-side]')) return;
 var pinEl = null, compEl = null, wireEl = null, t = e.target.closest('[data-pin]'), c = e.target.closest('[data-comp]'), w = e.target.closest('[data-wire]'), bendEl = e.target.closest('[data-wire-bend]');
     if (t && t.closest('g.comp')) pinEl = t;
+    var mmWire = state.mouseMode === 'wire';
+    /* V: клик по контакту — это обычное выделение/перетаскивание компонента, а не начало провода */
+    if (!mmWire) pinEl = null;
     if (c) compEl = c;
     if (w) wireEl = w;
     if (!wireEl) state.lastWireClick = null;
@@ -5758,7 +5802,7 @@ var pinEl = null, compEl = null, wireEl = null, t = e.target.closest('[data-pin]
         }
       }
     }
-    if (lugRotEl && e.button === 0 && !state.wireDraft) {
+    if (lugRotEl && e.button === 0 && !state.wireDraft && state.mouseMode !== 'wire') {
       startLugRotate(e, lugRotEl.getAttribute('data-lug-rot'));
       return;
     }
@@ -5781,7 +5825,7 @@ var pinEl = null, compEl = null, wireEl = null, t = e.target.closest('[data-pin]
       if (tw) { finishWireToWire(tw, fromEvent(e)); boardEl.setPointerCapture(e.pointerId); return; }
     }
     var illoEl = e.target.closest ? e.target.closest('[data-pin-illo]') : null;
-    if (illoEl && !state.wireDraft && (e.ctrlKey || e.metaKey)) {
+    if (illoEl && !state.wireDraft && (e.ctrlKey || e.metaKey) && state.mouseMode !== 'wire') {
       var iid = illoEl.getAttribute('data-pin-illo');
       var ic = compById(iid);
       if (ic) {
@@ -5792,6 +5836,11 @@ var pinEl = null, compEl = null, wireEl = null, t = e.target.closest('[data-pin]
         boardEl.setPointerCapture(e.pointerId);
         return;
       }
+    }
+    if (compEl && state.mouseMode === 'wire') {
+      /* W: компоненты не выделяются и не двигаются — только провода и контакты */
+      if (state.wireDraft) { state.wireDraft = null; state.wireTarget = null; state.hover = null; renderOverlay(); }
+      return;
     }
     if (compEl) {
       var id = compEl.dataset.comp;
@@ -5838,6 +5887,7 @@ if (state.wireDraft) { state.wireDraft = null; renderOverlay(); return; }
     pinLock = null;
     renderCanvas();
     if (e.pointerType === 'touch') { startPan(e); return; }
+    if (state.mouseMode === 'wire') return; /* W: рамка выделения — только в режиме V */
     startMarquee(e);
   });
 
@@ -6114,6 +6164,7 @@ if (state.wireDraft) { state.wireDraft = null; renderOverlay(); return; }
     renderHarness();
     renderInspector();
     if (e.pointerType === 'touch') { startPan(e); return; }
+    if (state.mouseMode === 'wire') return;
     startMarquee(e);
   }
   function startWire(cid, pid) {
@@ -6245,6 +6296,7 @@ if (state.wireDraft) { state.wireDraft = null; renderOverlay(); return; }
         return;
       }
       if (state.drag.type === 'hnode') {
+        if (state.mouseMode === 'wire') return; /* W: узлы жгута не перетаскиваем — клик по узлу начинает участок */
         var dh = state.drag;
         var rawHX = w.x - dh.start.x, rawHY = w.y - dh.start.y;
         dh.last = w;
@@ -6494,7 +6546,7 @@ var d = state.drag;
       if (d.type === 'hnode') {
         if (d.moved) {
           recordDrag();
-        } else if (state.harnessClickCandidate && state.harnessClickCandidate.id === d.id) {
+        } else if (state.mouseMode === 'wire' && state.harnessClickCandidate && state.harnessClickCandidate.id === d.id) {
           var hcId = state.harnessClickCandidate.id;
           var hcTap = (typeof state.harnessClickCandidate.tap === 'number') ? state.harnessClickCandidate.tap : null;
           if (!state.harnessDraft) {
@@ -6562,7 +6614,7 @@ if (d.type === 'hpinoff') {
       renderCanvas();
     } else if (d.type === 'comp' && d.moved) {
       recordDrag();
-    } else if (d.type === 'comp' && d.lugWire && !d.lugMoved) {
+    } else if (d.type === 'comp' && d.lugWire && !d.lugMoved && state.mouseMode === 'wire') {
       var lwU = d.lugWire;
       state.preDrag = null;
       startWire(lwU.c, lwU.p);
@@ -8782,11 +8834,13 @@ if (startBendDraft(w, wpt)) renderAll();
   function principalDown(e) {
     if (e.button === 2) return;
     var p = fromEvent(e);
+    var mmWire = state.mouseMode === 'wire';
     if (state.principalBendDraft) {
       commitPrincipalBendDraft();
       return;
     }
     var resizeEl = e.target.closest ? e.target.closest('[data-presize]') : null;
+    if (resizeEl && !state.principalDraft && mmWire) return; /* W: размеры блока — только в режиме V */
     if (resizeEl && !state.principalDraft) {
       var cidR = resizeEl.getAttribute('data-pcid');
       var cR = principalCompById(project, cidR);
@@ -8801,8 +8855,9 @@ if (startBendDraft(w, wpt)) renderAll();
       }
       return;
     }
+    /* перепривязка связи к другому контакту блока (drag маркера) — только в режиме W */
     var tagEl = e.target.closest ? e.target.closest('[data-ptag]') : null;
-    if (tagEl && !state.principalDraft) {
+    if (tagEl && !state.principalDraft && mmWire) {
       var tagLid = tagEl.getAttribute('data-ptag');
       var tagSide = tagEl.getAttribute('data-ptag-side') || 'a';
       var tagLink = principalLinkById(project, tagLid);
@@ -8817,7 +8872,8 @@ if (startBendDraft(w, wpt)) renderAll();
         return;
       }
     }
-    var edgeEl = e.target.closest ? e.target.closest('[data-pedge]') : null;
+    /* начало новой связи с края блока (трассировка) — только в режиме W */
+    var edgeEl = mmWire ? (e.target.closest ? e.target.closest('[data-pedge]') : null) : null;
     var brkEl = e.target.closest ? e.target.closest('[data-pbrk]') : null;
     if (state.principalDraft) {
       if (edgeEl) finishPrincipalLink(edgeEl.getAttribute('data-pcid'), edgeEl.getAttribute('data-pedge'), p);
@@ -8927,6 +8983,7 @@ if (startBendDraft(w, wpt)) renderAll();
       return;
     }
     var blockEl = e.target.closest ? e.target.closest('[data-pcomp]') : null;
+    if (blockEl && mmWire) return; /* W: блоки не двигаем и не выделяем — только связи */
     if (blockEl) {
       var id = blockEl.getAttribute('data-pcomp');
       if (e.shiftKey) { if (state.sel[id]) delete state.sel[id]; else state.sel[id] = true; }
@@ -8937,7 +8994,7 @@ if (startBendDraft(w, wpt)) renderAll();
       return;
     }
     var idleSide = principalBorderSide(p.x, p.y);
-    if (idleSide) {
+    if (idleSide && mmWire) {
       var free = principalFreeJunctions();
       var usable = free.filter(function (f) { return !principalJunctionUsedOnPage(f.junct.id, project); });
       if (usable.length) {
@@ -16317,6 +16374,8 @@ var cmh = e.target.closest ? e.target.closest('[data-cm-h]') : null;
     var k = (e.key || '').toLowerCase();
     var letter = code.indexOf('Key') === 0 ? code.slice(3).toLowerCase() : k;
     if (code === 'Space') letter = ' ';
+    if (!mod && !e.shiftKey && !e.altKey && letter === 'w') { setMouseMode('wire'); e.preventDefault(); return; }
+    if (!mod && !e.shiftKey && !e.altKey && letter === 'v') { setMouseMode('select'); e.preventDefault(); return; }
     if (mod && letter === 'z') { if (e.shiftKey) redo(); else undo(); e.preventDefault(); return; }
     if (mod && letter === 'y') { redo(); e.preventDefault(); return; }
     if (mod && letter === 's') { saveProject(); e.preventDefault(); return; }
@@ -18121,6 +18180,7 @@ var cmh = e.target.closest ? e.target.closest('[data-cm-h]') : null;
     account: function () { return currentAccount; },
     settings: function () { return appSettings; },
     setTheme: setTheme,
+    mouseMode: function (m) { if (m === 'wire' || m === 'select') setMouseMode(m); return state.mouseMode; },
     /* производственный пакет (для тестов и внешних инструментов) */
     bom: buildBom,
     cutList: buildCutList,
@@ -18197,6 +18257,9 @@ var cmh = e.target.closest ? e.target.closest('[data-cm-h]') : null;
     renderAll();
     fitView();
     renderStatus();
+    updateMouseModeUi();
+    var modeChip0 = document.getElementById('statMode');
+    if (modeChip0) modeChip0.addEventListener('click', function () { setMouseMode(state.mouseMode === 'wire' ? 'select' : 'wire'); });
     window.addEventListener('resize', function () { renderStatus(); updateViewIndicator(false); });
     requestAnimationFrame(function () { updateViewIndicator(false); });
   }

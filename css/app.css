@@ -1574,6 +1574,13 @@ html[data-theme="light"] body:not(.mode-principal):not(.mode-harness):not(.mode-
 /* Лист принципиальной схемы — всегда белая бумага: выделение тёмное в обеих темах */
 body.mode-principal #board { --sel: #000000; --sel-soft: rgba(0, 0, 0, .55); --sel-glow: rgba(0, 0, 0, .85); --sel-bg: rgba(0, 0, 0, .10); }
 
+/* v1.10.0: индикатор режима мыши (W — провода, V — выбор/перемещение) */
+.mode-chip { padding: 2px 8px; border: 1px solid var(--line-2); border-radius: 6px; font-size: 10px; font-weight: 600; letter-spacing: .02em; color: #c9d6e4; background: #111a24; cursor: pointer; white-space: nowrap; transition: border-color .12s, background .12s, color .12s; }
+.mode-chip:hover { border-color: rgba(255,154,77,.6); }
+.mode-chip.wire { color: #ffd7b8; border-color: rgba(255,154,77,.6); background: var(--accent-soft); }
+body.mm-wire #board { cursor: crosshair; }
+body.mm-wire #board.panning { cursor: grabbing; }
+
 /* ===================== Светлая тема (v1.7.0) =====================
    Светлая тема получается инверсией палитры (invert + hue-rotate 180°):
    тёмные поверхности становятся светлыми, акцентные цвета сохраняют тон.
