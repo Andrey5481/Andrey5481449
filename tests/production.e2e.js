@@ -995,6 +995,72 @@
     // возврат в «Схему» — выделение компонента прежнее (белое)
     var vbtnS = document.querySelector('.view-btn[data-view="schem"]'); if (vbtnS) vbtnS.click();
     await sleep(400);
+
+    /* ---------- v1.16.0: маркеры на концах проводов (цветные, с отступом от края, на оба конца) ---------- */
+    document.body.classList.add('left-open');
+    var wTabM = document.querySelector('.side.left .side-tab[data-tab="wires"]'); if (wTabM) wTabM.click();
+    await sleep(300);
+    var palM = document.getElementById('palette');
+    check('v1.16.0: во вкладке «Провода» есть блок «Маркеры на концах» — 12 цветов, поле отступа, кнопка «+ Маркер»', palM.textContent.indexOf('Маркеры на концах') >= 0 && palM.querySelectorAll('[data-wm-color]').length === 12 && !!document.getElementById('wmOffset') && !!document.getElementById('wmAdd'), palM.querySelectorAll('[data-wm-color]').length);
+    var wmY = palM.querySelector('[data-wm-color="#f9a825"]'); if (wmY) wmY.click(); await sleep(150);
+    var wmOff = document.getElementById('wmOffset'); wmOff.value = '20'; wmOff.dispatchEvent(new Event('input', { bubbles: true })); wmOff.dispatchEvent(new Event('change', { bubbles: true })); await sleep(80);
+    var wmAddBtn = document.getElementById('wmAdd'); if (wmAddBtn) wmAddBtn.click(); await sleep(200);
+    check('v1.16.0: «+ Маркер» добавляет маркер (жёлтый, 20 мм) в текущий провод', SW.state.wireMarkers.length === 1 && SW.state.wireMarkers[0].color === '#f9a825' && SW.state.wireMarkers[0].offset === 20, JSON.stringify(SW.state.wireMarkers));
+    var wmR = palM.querySelector('[data-wm-color="#1565c0"]'); if (wmR) wmR.click(); await sleep(150);
+    var wmOff2 = document.getElementById('wmOffset'); wmOff2.value = '45'; wmOff2.dispatchEvent(new Event('input', { bubbles: true })); wmOff2.dispatchEvent(new Event('change', { bubbles: true })); await sleep(80);
+    var wmAddBtn2 = document.getElementById('wmAdd'); if (wmAddBtn2) wmAddBtn2.click(); await sleep(200);
+    check('v1.16.0: можно добавить несколько маркеров — второй (синий, 45 мм)', SW.state.wireMarkers.length === 2 && SW.state.wireMarkers[1].color === '#1565c0' && SW.state.wireMarkers[1].offset === 45, JSON.stringify(SW.state.wireMarkers));
+    check('v1.16.0: список маркеров в панели показывает оба (цветные точки и поля отступа)', palM.querySelectorAll('.wm-row').length === 2 && palM.querySelectorAll('.wm-row [data-wm-offset]').length === 2, palM.querySelectorAll('.wm-row').length);
+    check('v1.16.0: маркеры сохраняются в настройках (localStorage)', (function () { try { var st = JSON.parse(localStorage.getItem('sportwire.settings.v1') || '{}'); return Array.isArray(st.wireMarkers) && st.wireMarkers.length === 2 && st.wireMarkers[0].offset === 20 && st.wireMarkers[1].color === '#1565c0'; } catch (e) { return false; } })(), '');
+    /* новый провод получает маркеры */
+    SW.mouseMode('wire'); await sleep(120);
+    var mkCa = SW.addComponent('custom_corsa_856', 300, 700);
+    var mkCb = SW.addComponent('custom_corsa_1128', 800, 700);
+    SW.state.sel = {}; SW.render(); SW.fit(); await sleep(350);
+    var mkBoard = document.getElementById('board');
+    var mkSpc = mkBoard.setPointerCapture, mkRpc = mkBoard.releasePointerCapture;
+    mkBoard.setPointerCapture = function () { }; mkBoard.releasePointerCapture = function () { };
+    function mkEv(el2, type, x2, y2) { el2.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, button: 0, buttons: type === 'pointerup' ? 0 : 1, clientX: x2, clientY: y2, pointerId: 1, pointerType: 'mouse', isPrimary: true })); }
+    function mkCtr(e2) { var r2 = e2.getBoundingClientRect(); return { x: r2.left + r2.width / 2, y: r2.top + r2.height / 2 }; }
+    var mkPin1 = document.querySelector('g.comp[data-comp="' + mkCa.id + '"] [data-pin="1"]');
+    var mkPin2 = document.querySelector('g.comp[data-comp="' + mkCb.id + '"] [data-pin="1"]');
+    var mkC1 = mkCtr(mkPin1); var mkWiresBefore = SW.project.wires.length;
+    mkEv(mkPin1, 'pointerdown', mkC1.x, mkC1.y); await sleep(70);
+    mkEv(mkBoard, 'pointerup', mkC1.x, mkC1.y); await sleep(70);
+    var mkPin2b = document.querySelector('g.comp[data-comp="' + mkCb.id + '"] [data-pin="1"]');
+    var mkC2 = mkCtr(mkPin2b);
+    mkEv(mkPin2b, 'pointerdown', mkC2.x, mkC2.y); await sleep(90);
+    mkEv(mkBoard, 'pointerup', mkC2.x, mkC2.y); await sleep(250);
+    var mkW = SW.project.wires.length === mkWiresBefore + 1 ? SW.project.wires[SW.project.wires.length - 1] : null;
+    check('v1.16.0: нарисованный провод получил оба маркера из вкладки «Провода»', !!mkW && Array.isArray(mkW.markers) && mkW.markers.length === 2 && mkW.markers[0].color === '#f9a825' && mkW.markers[0].offset === 20 && mkW.markers[1].color === '#1565c0' && mkW.markers[1].offset === 45, mkW ? JSON.stringify(mkW.markers) : 'нет провода');
+    var mkG = mkW ? document.querySelector('g.wire[data-wire="' + mkW.id + '"]') : null;
+    var mkRects = mkG ? Array.prototype.slice.call(mkG.querySelectorAll('rect.wmarker')) : [];
+    check('v1.16.0: маркеры нарисованы на обоих концах провода (2 маркера × 2 конца = 4 метки)', mkRects.length === 4, mkRects.length);
+    check('v1.16.0: метки цветные — 2 жёлтые и 2 синие', mkRects.filter(function (r) { return r.getAttribute('fill') === '#f9a825'; }).length === 2 && mkRects.filter(function (r) { return r.getAttribute('fill') === '#1565c0'; }).length === 2, mkRects.map(function (r) { return r.getAttribute('fill'); }).join(','));
+    var mkPos = mkRects.map(function (r) { var m = /translate\(([-\d.]+)[ ,]+([-\d.]+)\)/.exec(r.getAttribute('transform') || ''); return m ? { x: parseFloat(m[1]), y: parseFloat(m[2]), fill: r.getAttribute('fill') } : null; }).filter(Boolean);
+    var mkYel = mkPos.filter(function (p) { return p.fill === '#f9a825'; }).map(function (p) { return p.x; }).sort(function (a, b) { return a - b; });
+    var mkBlu = mkPos.filter(function (p) { return p.fill === '#1565c0'; }).map(function (p) { return p.x; }).sort(function (a, b) { return a - b; });
+    check('v1.16.0: отступ от края соблюдён — жёлтый в 20 мм (4 px) от обоих концов, синий в 45 мм (9 px): по 5 px между маркерами', mkYel.length === 2 && mkBlu.length === 2 && Math.abs((mkYel[1] - mkYel[0]) - (mkBlu[1] - mkBlu[0]) - 10) < 0.01 && Math.abs((mkBlu[0] - mkYel[0]) - 5) < 0.01 && Math.abs((mkYel[1] - mkBlu[1]) - 5) < 0.01, JSON.stringify({ y: mkYel, b: mkBlu }));
+    /* маркеры выбранного провода редактируются в «Свойствах» */
+    SW.mouseMode('select'); await sleep(100);
+    SW.state.sel = {}; SW.state.sel[mkW ? mkW.id : ''] = true; SW.state.rightTab = 'props'; SW.render(); await sleep(250);
+    var insMk = document.getElementById('inspector');
+    check('v1.16.0: в «Свойствах» выбранного провода есть секция «Маркеры на концах» с 2 строками', !!mkW && insMk.textContent.indexOf('Маркеры на концах') >= 0 && insMk.querySelectorAll('.wm-row').length === 2 && !!insMk.querySelector('[data-wm-insp-add]'), insMk.querySelectorAll('.wm-row').length);
+    var insSel = insMk.querySelector('[data-wm-insp-color]'); if (insSel) insSel.value = '#2e7d32';
+    var insOff = insMk.querySelector('[data-wm-insp-offset]'); if (insOff) insOff.value = '70';
+    var insAdd = insMk.querySelector('[data-wm-insp-add]'); if (insAdd) insAdd.click(); await sleep(220);
+    check('v1.16.0: маркер добавляется и к существующему проводу из «Свойств» (третий: зелёный, 70 мм)', mkW && mkW.markers.length === 3 && mkW.markers[2].color === '#2e7d32' && mkW.markers[2].offset === 70 && document.querySelectorAll('g.wire[data-wire="' + mkW.id + '"] rect.wmarker').length === 6, mkW ? mkW.markers.length : -1);
+    var insDel = document.querySelector('#inspector [data-wm-insp-del="0"]'); if (insDel) insDel.click(); await sleep(200);
+    check('v1.16.0: маркер удаляется из «Свойств» (осталось 2, меток 4)', mkW && mkW.markers.length === 2 && document.querySelectorAll('g.wire[data-wire="' + mkW.id + '"] rect.wmarker').length === 4, mkW ? mkW.markers.length : -1);
+    /* изменить отступ маркера в списке вкладки — меняется набор для новых проводов */
+    var wTabM2 = document.querySelector('.side.left .side-tab[data-tab="wires"]'); if (wTabM2) wTabM2.click(); await sleep(250);
+    var palM2 = document.getElementById('palette');
+    var wmRowOff = palM2.querySelector('[data-wm-offset="0"]');
+    if (wmRowOff) { wmRowOff.value = '12'; wmRowOff.dispatchEvent(new Event('change', { bubbles: true })); await sleep(180); }
+    check('v1.16.0: отступ маркера в списке редактируется (12 мм)', SW.state.wireMarkers[0].offset === 12 && !!palM2.querySelector('[data-wm-offset="0"]') && palM2.querySelector('[data-wm-offset="0"]').value === '12', SW.state.wireMarkers[0] ? SW.state.wireMarkers[0].offset : '?');
+    var wmDelTab = palM2.querySelector('[data-wm-del="1"]'); if (wmDelTab) wmDelTab.click(); await sleep(180);
+    check('v1.16.0: маркер убирается из списка (×) — остался один', SW.state.wireMarkers.length === 1 && SW.state.wireMarkers[0].offset === 12, SW.state.wireMarkers.length);
+    SW.state.wireMarkers = [];
   } catch (e) {
     fail++; out.push('EXCEPTION ' + (e && e.stack ? e.stack : e));
   }

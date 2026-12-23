@@ -5,7 +5,7 @@
 
   /* Версия приложения. Должна совпадать с тегом релиза на GitHub (vX.Y.Z).
      Это единственный источник версии: build.ps1 и заголовок окна читают её отсюда. */
-  var APP_VERSION = '1.15.0';
+  var APP_VERSION = '1.16.0';
 
   var SVGNS = 'http://www.w3.org/2000/svg';
   var KEY = 'sportwire.autosave.v1';
@@ -123,6 +123,9 @@
     wireColor2: null,
     wireColorName: 'красный',
     wireGauge: 1.5,
+    wireMarkers: [],
+    wireMarkerPick: '#f9a825',
+    wireMarkerOffset: 20,
     drag: null,
     lugRot: null,
     hover: null,
@@ -144,7 +147,7 @@
 
   /* ===================== настройки приложения ===================== */
   var SETTINGS_KEY = 'sportwire.settings.v1';
-  var DEFAULT_SETTINGS = { showGrid: true, showWirePaths: false, principalColoredWires: true, autosave: true, theme: 'dark', wireGauge: 1.5, wireColor: 'красный', wireStripe: '' };
+  var DEFAULT_SETTINGS = { showGrid: true, showWirePaths: false, principalColoredWires: true, autosave: true, theme: 'dark', wireGauge: 1.5, wireColor: 'красный', wireStripe: '', wireMarkers: [] };
   function loadAppSettings() {
     var raw = null;
     try { raw = JSON.parse(localStorage.getItem(SETTINGS_KEY) || 'null'); } catch (e) { raw = null; }
@@ -157,13 +160,18 @@
       theme: o.theme === 'light' ? 'light' : 'dark',
       wireGauge: DEFAULT_SETTINGS.wireGauge,
       wireColor: DEFAULT_SETTINGS.wireColor,
-      wireStripe: ''
+      wireStripe: '',
+      wireMarkers: []
     };
     var g = Number(o.wireGauge);
     if (isFinite(g) && typeof wireSection === 'function' && wireSection(g)) out.wireGauge = g;
     if (typeof WIRE_BASE !== 'undefined') {
       if (o.wireColor && WIRE_BASE[o.wireColor]) out.wireColor = o.wireColor;
       if (o.wireStripe && WIRE_BASE[o.wireStripe]) out.wireStripe = o.wireStripe;
+    }
+    if (Array.isArray(o.wireMarkers)) {
+      out.wireMarkers = o.wireMarkers.filter(function (m) { return m && typeof m.color === 'string' && isFinite(Number(m.offset)); })
+        .slice(0, 16).map(function (m) { return { color: m.color, offset: Math.max(0, Math.min(500, Number(m.offset) || 0)) }; });
     }
     return out;
   }
@@ -174,6 +182,7 @@
     if (bn) appSettings.wireColor = bn;
     appSettings.wireStripe = state.wireColor2 ? ((typeof baseNameOf === 'function' && baseNameOf(state.wireColor2)) || '') : '';
     if (state.wireGauge != null) appSettings.wireGauge = state.wireGauge;
+    appSettings.wireMarkers = cloneWireMarkers(state.wireMarkers);
     try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(appSettings)); } catch (e) { }
   }
   function applyTheme() {
@@ -199,6 +208,7 @@
     var bn = (typeof baseNameOf === 'function' && baseNameOf(state.wireColor)) || appSettings.wireColor;
     var sn = state.wireColor2 ? ((typeof baseNameOf === 'function' && baseNameOf(state.wireColor2)) || null) : null;
     state.wireColorName = (typeof comboName === 'function') ? comboName(bn, sn) : bn;
+    state.wireMarkers = cloneWireMarkers(appSettings.wireMarkers || []);
     var gr = document.getElementById('gridRect');
     if (gr) gr.style.display = appSettings.showGrid ? '' : 'none';
     var bp = document.getElementById('btnPaths');
@@ -3011,6 +3021,61 @@ function wireBends(w) {
     }
     return { x: pts[pts.length - 1].x, y: pts[pts.length - 1].y };
   }
+  /* v1.16.0: маркеры на концах провода — цветные «бирки» на обоих концах с отступом от края (мм по масштабу схемы) */
+  function cloneWireMarkers(list) {
+    if (!Array.isArray(list)) return [];
+    return list.filter(function (m) { return m && typeof m.color === 'string'; }).map(function (m) {
+      return { color: m.color, offset: Math.max(0, Math.min(500, Number(m.offset) || 0)) };
+    });
+  }
+  function wirePointAt(pts, dist) {
+    if (!pts || pts.length < 2) return null;
+    var seg = [], total = 0;
+    for (var i = 1; i < pts.length; i++) {
+      var dx = pts[i].x - pts[i - 1].x, dy = pts[i].y - pts[i - 1].y;
+      var d = Math.sqrt(dx * dx + dy * dy);
+      seg.push(d); total += d;
+    }
+    if (total <= 0.001) return null;
+    dist = Math.max(0, Math.min(total, dist));
+    var acc = 0;
+    for (var j = 0; j < seg.length; j++) {
+      if (acc + seg[j] >= dist || j === seg.length - 1) {
+        var t = seg[j] > 0 ? (dist - acc) / seg[j] : 0;
+        t = Math.max(0, Math.min(1, t));
+        return {
+          x: pts[j].x + (pts[j + 1].x - pts[j].x) * t,
+          y: pts[j].y + (pts[j + 1].y - pts[j].y) * t,
+          ang: Math.atan2(pts[j + 1].y - pts[j].y, pts[j + 1].x - pts[j].x) * 180 / Math.PI
+        };
+      }
+      acc += seg[j];
+    }
+    return null;
+  }
+  function wireMarkersSvg(w, pts) {
+    var list = Array.isArray(w && w.markers) ? w.markers : [];
+    if (!list.length || !pts || pts.length < 2) return '';
+    var sw = strokeFor(w.gauge);
+    var scale = Math.max(0.1, Number(project && project.scale) || 5); /* мм на px */
+    var total = polyLen(pts);
+    if (total < 8) return '';
+    var band = Math.max(4, Math.min(9, sw + 2.6));   /* длина маркера вдоль провода, px */
+    var across = sw + 5;                             /* поперёк провода, px */
+    var out = '';
+    list.forEach(function (m) {
+      if (!m || typeof m.color !== 'string') return;
+      var offPx = Math.max(0, Number(m.offset) || 0) / scale;
+      var center = Math.max(offPx, band / 2 + 0.8);   /* маркер не наезжает на самый кончик */
+      if (center + band / 2 > total - 0.5) return;
+      [false, true].forEach(function (fromEnd) {
+        var p = wirePointAt(pts, fromEnd ? (total - center) : center);
+        if (!p) return;
+        out += '<rect class="wmarker" data-wmarker="' + esc(w.id) + '" x="' + round1(-band / 2) + '" y="' + round1(-across / 2) + '" width="' + round1(band) + '" height="' + round1(across) + '" rx="1.4" fill="' + esc(m.color) + '" stroke="#0b1118" stroke-opacity=".7" stroke-width=".8" pointer-events="none" transform="translate(' + round1(p.x) + ' ' + round1(p.y) + ') rotate(' + round1(p.ang) + ')"/>';
+      });
+    });
+    return out;
+  }
   function polyUniformSamples(pts, n) {
     var seg = [], total = 0;
     for (var i = 1; i < pts.length; i++) {
@@ -3162,6 +3227,10 @@ function wireBends(w) {
     s += '<path class="line" d="' + d + '" stroke="' + w.color + '" stroke-width="' + sw + '"/>';
     if (w.color2) {
       s += '<path class="line2" d="' + d + '" stroke="' + w.color2 + '" stroke-width="' + Math.max(1.1, sw * 0.36) + '"/>';
+    }
+    if (!tw) {
+      var wmSvg = wireMarkersSvg(w, pts);
+      if (wmSvg) s += wmSvg;
     }
     if (w.label && inPrint) {
       var labelPos = (tw && tw.labelAt) ? (round1(tw.labelAt.x) + ' ' + round1(tw.labelAt.y)) : MidPt(pts);
@@ -5273,7 +5342,7 @@ function wireBends(w) {
       var a = w.a.split('.'), b = w.b.split('.');
       var wa = map[a[0]], wb = map[b[0]];
       if (!wa || !wb || !findPin(compById(wa), a[1]) || !findPin(compById(wb), b[1])) return;
-      var nw = { id: uid('w'), a: { c: wa, p: a[1] }, b: { c: wb, p: b[1] }, color: w.color, gauge: w.gauge, label: w.label || '', offset: 0 };
+      var nw = { id: uid('w'), a: { c: wa, p: a[1] }, b: { c: wb, p: b[1] }, color: w.color, gauge: w.gauge, label: w.label || '', offset: 0, markers: cloneWireMarkers(w.markers) };
       assignAutoWireOffset(nw);
       project.wires.push(nw);
     });
@@ -5448,7 +5517,7 @@ function wireBends(w) {
     });
     project.components.filter(function (c) { return state.sel[c.id]; }).forEach(function (c) {
       project.wires.filter(function (w) { return w.a.c === c.id && w.b.c === c.id; }).forEach(function (w) {
-        var nw = { id: uid('w'), a: { c: map[c.id], p: w.a.p }, b: { c: map[c.id], p: w.b.p }, color: w.color, gauge: w.gauge, label: '', offset: 0 };
+        var nw = { id: uid('w'), a: { c: map[c.id], p: w.a.p }, b: { c: map[c.id], p: w.b.p }, color: w.color, gauge: w.gauge, label: '', offset: 0, markers: cloneWireMarkers(w.markers) };
         assignAutoWireOffset(nw);
         project.wires.push(nw);
       });
@@ -6186,7 +6255,7 @@ if (state.wireDraft) { state.wireDraft = null; renderOverlay(); return; }
     var ca = compById(d.a.c), cb = compById(cid);
     if (!ca || !cb) { state.wireDraft = null; return; }
     pushHistory();
-    var nw = { id: uid('w'), a: { c: d.a.c, p: d.a.p }, b: { c: cid, p: pid }, color: currentWireColor(), color2: state.wireColor2, colorName: state.wireColorName, gauge: currentWireGauge(), label: nextWireLabel(), offset: 0 };
+    var nw = { id: uid('w'), a: { c: d.a.c, p: d.a.p }, b: { c: cid, p: pid }, color: currentWireColor(), color2: state.wireColor2, colorName: state.wireColorName, gauge: currentWireGauge(), label: nextWireLabel(), offset: 0, markers: cloneWireMarkers(state.wireMarkers) };
     assignAutoWireOffset(nw);
     project.wires.push(nw);
     autoNameWireNet(nw.id, [d.a, { c: cid, p: pid }]);
@@ -6207,7 +6276,7 @@ if (state.wireDraft) { state.wireDraft = null; renderOverlay(); return; }
     var nw = {
       id: uid('w'), a: { c: d.a.c, p: d.a.p }, b: { w: tw.id, x: round1(near.pt.x), y: round1(near.pt.y) },
       color: currentWireColor(), color2: state.wireColor2, colorName: state.wireColorName,
-      gauge: currentWireGauge(), label: nextWireLabel(), offset: 0
+      gauge: currentWireGauge(), label: nextWireLabel(), offset: 0, markers: cloneWireMarkers(state.wireMarkers)
     };
     assignAutoWireOffset(nw);
     project.wires.push(nw);
@@ -10613,6 +10682,26 @@ if (startBendDraft(w, wpt)) renderAll();
     });
     html += '</div><div class="pal-hint">Полоса идёт вдоль всей длины провода. Выберите «без полосы» для одноцветной изоляции.</div></div>';
 
+    /* v1.16.0: маркеры на концах провода */
+    html += '<div class="cat"><div class="cat-title">Маркеры на концах</div><div class="wm-colors">';
+    WIRE_COLORS.forEach(function (c) {
+      html += '<button type="button" class="wm-color' + (c.hex === state.wireMarkerPick ? ' active' : '') + '" data-wm-color="' + esc(c.hex) + '" title="' + esc(c.name) + '" style="background:' + c.hex + '"></button>';
+    });
+    html += '</div>';
+    html += '<div class="wm-add-row"><span class="wm-lbl">Отступ от края</span>' +
+      '<input id="wmOffset" class="input wm-off" type="number" min="0" max="500" step="1" value="' + esc(String(state.wireMarkerOffset == null ? 20 : state.wireMarkerOffset)) + '" title="Отступ центра маркера от кончика провода, мм">' +
+      '<span class="wm-unit">мм</span>' +
+      '<button type="button" class="btn ghost wm-add" id="wmAdd" title="Добавить маркер на оба конца провода">+ Маркер</button></div>';
+    if (state.wireMarkers.length) {
+      html += '<div class="wm-list">' + state.wireMarkers.map(function (m, i) {
+        return '<div class="wm-row" data-wm-row="' + i + '"><span class="wm-dot" style="background:' + esc(m.color) + '"></span>' +
+          '<input class="input wm-off wm-row-off" type="number" min="0" max="500" step="1" data-wm-offset="' + i + '" value="' + esc(String(m.offset)) + '" title="Отступ от края, мм">' +
+          '<span class="wm-unit">мм</span>' +
+          '<button type="button" class="wm-del" data-wm-del="' + i + '" title="Убрать маркер">×</button></div>';
+      }).join('') + '</div>';
+    }
+    html += '<div class="pal-hint">Маркер — цветная метка у кончика провода. Он ставится сразу на оба конца (с обеих сторон) с отступом от края в мм по масштабу схемы. Можно добавить несколько маркеров — с разными цветами и отступами (например, 20 и 45 мм).</div></div>';
+
     html += '<div class="wire-note">Провод ПВАМ, ТУ 16.К19-12-2003: медная жила 5 класса, изоляция ПВХ, 48 В, −40…+105 °C.<br>Цены — прайс snabcable.ru от 13.12.2026, с НДС; минимальный заказ 5 м.</div>';
     el.innerHTML = html;
   }
@@ -10701,6 +10790,26 @@ if (startBendDraft(w, wpt)) renderAll();
       toast('Компонент удалён из библиотеки', 'ok');
       return;
     }
+    var wmColorBtn = e.target.closest('[data-wm-color]');
+    if (wmColorBtn) { state.wireMarkerPick = wmColorBtn.getAttribute('data-wm-color') || '#f9a825'; renderWireLib(); return; }
+    var wmDelBtn = e.target.closest('[data-wm-del]');
+    if (wmDelBtn) {
+      var wmDi = parseInt(wmDelBtn.getAttribute('data-wm-del'), 10);
+      if (wmDi >= 0 && wmDi < state.wireMarkers.length) { state.wireMarkers.splice(wmDi, 1); saveAppSettings(); renderWireLib(); }
+      return;
+    }
+    if (e.target.closest('#wmAdd')) {
+      var wmInp = document.getElementById('wmOffset');
+      var wmOffV = wmInp ? parseFloat(wmInp.value) : state.wireMarkerOffset;
+      if (!isFinite(wmOffV) || wmOffV < 0) wmOffV = 0;
+      if (wmOffV > 500) wmOffV = 500;
+      state.wireMarkerOffset = wmOffV;
+      state.wireMarkers.push({ color: state.wireMarkerPick || '#f9a825', offset: wmOffV });
+      saveAppSettings(); renderWireLib();
+      updateWireHint();
+      toast('Маркер добавлен на оба конца провода', 'ok');
+      return;
+    }
     var secBtn = e.target.closest('.sec-chip');
     if (secBtn) { setWireSpec(parseFloat(secBtn.dataset.gauge), null); return; }
     var colBtn = e.target.closest('.color-chip');
@@ -10722,8 +10831,29 @@ if (startBendDraft(w, wpt)) renderAll();
     var mod = e.target.closest('.mod-card');
     if (mod) addModule(mod.dataset.mod);
   });
+  paletteEl.addEventListener('input', function (e) {
+    if (e.target.id === 'wmOffset') {
+      var wvI = parseFloat(e.target.value);
+      state.wireMarkerOffset = isFinite(wvI) ? Math.max(0, Math.min(500, wvI)) : 20;
+    }
+  });
   paletteEl.addEventListener('change', function (e) {
-    if (e.target.id === 'wireColorSelect') setWireSpec(null, e.target.value);
+    if (e.target.id === 'wireColorSelect') { setWireSpec(null, e.target.value); return; }
+    if (e.target.id === 'wmOffset') {
+      var wvC = parseFloat(e.target.value);
+      state.wireMarkerOffset = isFinite(wvC) ? Math.max(0, Math.min(500, wvC)) : 20;
+      return;
+    }
+    var wmOi = e.target.getAttribute && e.target.getAttribute('data-wm-offset');
+    if (wmOi != null) {
+      var wmi = parseInt(wmOi, 10);
+      var wv2 = parseFloat(e.target.value);
+      if (wmi >= 0 && wmi < state.wireMarkers.length && isFinite(wv2)) {
+        state.wireMarkers[wmi].offset = Math.max(0, Math.min(500, wv2));
+        saveAppSettings(); renderWireLib();
+      }
+      return;
+    }
   });
   // drag from palette
   var ghost = $('#ghost');
@@ -11470,6 +11600,27 @@ function renderInspector() {
         '<div class="field"><label>Изоляция</label><select class="select" data-prop="baseColor">' + baseOpts + '</select></div>' +
         '<div class="field"><label>Полоса</label><select class="select" data-prop="stripe">' + stripeOpts + '</select></div>') +
       section('Метка / номер цепи', '<input class="input" data-prop="label" value="' + esc(w.label || '') + '">') +
+      section('Маркеры на концах', (function () {
+        var ml = (Array.isArray(w.markers) ? w.markers : []);
+        var h = '<div class="wm-insp-add">' +
+          '<select class="select wm-insp-color" data-wm-insp-color title="Цвет маркера">' +
+            WIRE_COLORS.map(function (c) { return '<option value="' + esc(c.hex) + '">' + esc(c.name) + '</option>'; }).join('') +
+          '</select>' +
+          '<input class="input wm-off" type="number" min="0" max="500" step="1" data-wm-insp-offset value="' + esc(String(state.wireMarkerOffset == null ? 20 : state.wireMarkerOffset)) + '" title="Отступ от края, мм">' +
+          '<span class="wm-unit">мм</span>' +
+          '<button type="button" class="btn ghost wm-add" data-wm-insp-add title="Добавить маркер на оба конца провода">+ Маркер</button></div>';
+        if (ml.length) {
+          h += '<div class="wm-list">' + ml.map(function (m, i) {
+            return '<div class="wm-row" data-wm-row="' + i + '"><span class="wm-dot" style="background:' + esc(m.color) + '"></span>' +
+              '<input class="input wm-off wm-row-off" type="number" min="0" max="500" step="1" data-wm-insp-edit="' + i + '" value="' + esc(String(m.offset)) + '" title="Отступ от края, мм">' +
+              '<span class="wm-unit">мм</span>' +
+              '<button type="button" class="wm-del" data-wm-insp-del="' + i + '" title="Убрать маркер">×</button></div>';
+          }).join('') + '</div>';
+        } else {
+          h += '<div class="pal-hint">Маркеров нет — добавьте цветную метку на оба конца провода.</div>';
+        }
+        return h + '<div class="pal-hint">Маркеры ставятся на оба конца провода с отступом от края (мм по масштабу схемы).</div>';
+      })()) +
       section('Действия', '<div class="row3">' +
         button('btn ghost', 'wireOffset0', 'Выровнять') +
         button('btn danger', 'delete', 'Удалить') + '</div>');
@@ -12027,6 +12178,33 @@ function renderInspector() {
         }
         return;
       }
+      var wmInsAdd = e.target.closest('[data-wm-insp-add]');
+      if (wmInsAdd) {
+        var kwW = Object.keys(state.sel); var wW = kwW.length === 1 ? wireById(kwW[0]) : null;
+        if (wW) {
+          var selC = ins.querySelector('[data-wm-insp-color]'), inpO = ins.querySelector('[data-wm-insp-offset]');
+          var ccHex = selC ? selC.value : '#f9a825';
+          var oo = inpO ? parseFloat(inpO.value) : 20; if (!isFinite(oo) || oo < 0) oo = 0; if (oo > 500) oo = 500;
+          pushHistory();
+          if (!Array.isArray(wW.markers)) wW.markers = [];
+          wW.markers.push({ color: ccHex, offset: oo });
+          projectDirty = true; scheduleAutosave();
+          renderCanvas(); renderInspector(); renderStatus();
+        }
+        return;
+      }
+      var wmInsDel = e.target.closest('[data-wm-insp-del]');
+      if (wmInsDel) {
+        var kwD = Object.keys(state.sel); var wD = kwD.length === 1 ? wireById(kwD[0]) : null;
+        if (wD && Array.isArray(wD.markers)) {
+          var wmDelI = parseInt(wmInsDel.getAttribute('data-wm-insp-del'), 10);
+          if (wmDelI >= 0 && wmDelI < wD.markers.length) {
+            pushHistory(); wD.markers.splice(wmDelI, 1); projectDirty = true; scheduleAutosave();
+            renderCanvas(); renderInspector(); renderStatus();
+          }
+        }
+        return;
+      }
       var b = e.target.closest('[data-act]');
       if (!b) return;
       var act = b.dataset.act;
@@ -12166,6 +12344,18 @@ function renderInspector() {
     if (fbOpt) {
       /* радиус обновляем «мягко» при вводе, чтобы поле не теряло фокус; сводка обновится по change */
       setFormboardOption(fbOpt, t.type === 'checkbox' ? t.checked : t.value, fbOpt === 'radius' && e.type === 'input');
+      return;
+    }
+    var wmEd = t.dataset && t.dataset.wmInspEdit;
+    if (wmEd != null) {
+      if (e.type !== 'change') return;
+      var wmeIdx = parseInt(wmEd, 10);
+      var keysE = Object.keys(state.sel);
+      var wE = keysE.length === 1 ? wireById(keysE[0]) : null;
+      if (wE && Array.isArray(wE.markers) && wmeIdx >= 0 && wmeIdx < wE.markers.length) {
+        var vE = parseFloat(t.value);
+        if (isFinite(vE)) { wE.markers[wmeIdx].offset = Math.max(0, Math.min(500, vE)); projectDirty = true; scheduleAutosave(); renderCanvas(); renderStatus(); }
+      }
       return;
     }
     var p = t.dataset.prop;
@@ -13363,7 +13553,7 @@ function renderInspector() {
           (w.a.c === cb.id && w.a.p === r.toPin && w.b.c === ca.id && w.b.p === r.fromPin);
       });
       if (dup) { skipped++; return; }
-      var nw = { id: uid('w'), a: { c: ca.id, p: r.fromPin }, b: { c: cb.id, p: r.toPin }, color: r.color, color2: r.color2, colorName: r.colorName, gauge: r.gauge, label: r.label || nextWireLabel(), offset: 0 };
+      var nw = { id: uid('w'), a: { c: ca.id, p: r.fromPin }, b: { c: cb.id, p: r.toPin }, color: r.color, color2: r.color2, colorName: r.colorName, gauge: r.gauge, label: r.label || nextWireLabel(), offset: 0, markers: cloneWireMarkers(state.wireMarkers) };
       assignAutoWireOffset(nw);
       project.wires.push(nw);
       added++;
@@ -14377,7 +14567,7 @@ function renderInspector() {
       var colName = String(args.color || 'красный');
       var wc = wireColorByName(colName) || { c1: '#c62828', c2: null };
       pushHistory();
-      var w = { id: uid('w'), a: a, b: b, color: wc.c1, color2: wc.c2 || null, colorName: colName, gauge: gauge, label: String(args.label || ('W' + (project.wires.length + 1))), offset: 0 };
+      var w = { id: uid('w'), a: a, b: b, color: wc.c1, color2: wc.c2 || null, colorName: colName, gauge: gauge, label: String(args.label || ('W' + (project.wires.length + 1))), offset: 0, markers: Array.isArray(args.markers) ? cloneWireMarkers(args.markers) : cloneWireMarkers(state.wireMarkers) };
       assignAutoWireOffset(w);
       project.wires.push(w);
       projectDirty = true; scheduleAutosave(); renderAll(); renderStatus();
@@ -14390,6 +14580,7 @@ function renderInspector() {
       if (args.gauge != null && isFinite(parseFloat(args.gauge))) uw.gauge = parseFloat(args.gauge);
       if (args.color != null) { var cw = wireColorByName(String(args.color)) || { c1: uw.color, c2: null }; uw.color = cw.c1; uw.color2 = cw.c2 || null; uw.colorName = String(args.color); }
       if (args.label != null) uw.label = String(args.label);
+      if (Array.isArray(args.markers)) uw.markers = cloneWireMarkers(args.markers);
       projectDirty = true; scheduleAutosave(); renderAll(); renderStatus();
       return { ok: true, id: uw.id, label: uw.label, gauge: uw.gauge, color: uw.colorName };
     }
