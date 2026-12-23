@@ -55,8 +55,8 @@ MCP-клиент  ⇄  stdio JSON-RPC  ⇄  tools\sportwire-mcp.js  ⇄  %LOCALA
 
 | Инструмент | Аргументы |
 |---|---|
-| `add_wire` | `from`, `to` — контакты вида `"X1:3"` (обозначение разъёма : контакт); `gauge`, `color`, `label` — необязательно |
-| `update_wire` | `id` (id или метка провода), `gauge` / `color` / `label` |
+| `add_wire` | `from`, `to` — контакты вида `"X1:3"` (обозначение разъёма : контакт); `gauge`, `color`, `label` — необязательно; `markers` — массив `{color}` (цветные маркеры на концах провода; отступы автоматические; по умолчанию — набор из вкладки «Провода») |
+| `update_wire` | `id` (id или метка провода), `gauge` / `color` / `label` / `markers` (массив `{color}`; пустой массив убирает маркеры) |
 | `delete_wire` | `id` (id или метка) |
 | `import_wire_list` | `csv` — колонки «От;До;Сечение;Цвет;Метка», например `X1:4;X2:4;0.75;серый;M2` |
 | `set_meta` | `title`, `car`, `author`, `date` |
