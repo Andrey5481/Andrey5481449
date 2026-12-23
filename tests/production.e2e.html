@@ -239,7 +239,7 @@
     <div class="status-right">
       <span id="statSave" class="save-ind">Автосохранение включено</span>
       <span class="dot-sep"></span>
-      <span id="statVersion" class="ver-chip" title="Версия SportWire Studio">v1.8.0</span>
+      <span id="statVersion" class="ver-chip" title="Версия SportWire Studio">v1.9.0</span>
       <span class="dot-sep"></span>
       <span id="statZoom">100%</span>
     </div>
@@ -590,7 +590,7 @@
     </div>
     <div class="st-foot">
       <button class="btn ghost st-reset" id="stReset" type="button">Сбросить настройки</button>
-      <div class="st-version" id="stVersion">SportWire Studio · версия 1.8.0</div>
+      <div class="st-version" id="stVersion">SportWire Studio · версия 1.9.0</div>
       <div class="st-foot-actions">
         <button class="btn primary" id="stDone" type="button">Готово</button>
       </div>
@@ -1295,8 +1295,11 @@
     check('v1.4.1: в каталоге 26 встроенных разъёмов TE / Corsa', teBuilt.length === 26 && teBuilt.every(function (e) { return e.custom === false; }), teBuilt.length);
     check('v1.4.1: GT150.35-3S-6 и DL040-20S есть в каталоге как встроенные', catAll.some(function (e) { return e.id === 'custom_corsa_1128' && e.name === 'GT150.35-3S-6' && e.pins === 3 && e.custom === false; }) && catAll.some(function (e) { return e.id === 'custom_corsa_856' && e.name === 'DL040-20S' && e.pins === 20 && e.custom === false; }), '');
     document.querySelector('.side.left .side-tab[data-tab="lib"]').click(); SW.state.viewMode = 'schem'; SW.render(); await sleep(150);
-    var teGroupHead = document.querySelector('#palette .pal-subcat-head[data-subcat-toggle="conn:TE"]');
-    check('v1.4.1: в палитре есть группа «TE / CORSA» (26)', !!teGroupHead && teGroupHead.textContent.indexOf('TE / CORSA') >= 0 && teGroupHead.querySelector('.pal-subcat-count').textContent === '26', teGroupHead ? teGroupHead.textContent : '');
+    var teGroupHeads = Array.prototype.slice.call(document.querySelectorAll('#palette .pal-subcat-head[data-subcat-toggle^="conn:TE:"]'));
+    var teGroupTitles = teGroupHeads.map(function (h) { return h.querySelector('.pal-subcat-name').textContent; });
+    var teGroupTotal = teGroupHeads.reduce(function (s, h) { return s + Number(h.querySelector('.pal-subcat-count').textContent); }, 0);
+    check('v1.9.0: в палитре нет общего заголовка «TE / CORSA»', document.querySelector('#palette').textContent.indexOf('TE / CORSA') < 0 && document.querySelector('#palette').textContent.indexOf('TE / Corsa') < 0, '');
+    check('v1.9.0: разъёмы разбиты на группы по числу контактов: 2, 3, 4, 5, 6, 16, 20, 31, 34, 35 (всего 26)', teGroupHeads.length === 10 && teGroupTotal === 26 && teGroupTitles.join('|') === '2 конт.|3 конт.|4 конт.|5 конт.|6 конт.|16 конт.|20 конт.|31 конт.|34 конт.|35 конт.', teGroupTitles.join('|') + ' = ' + teGroupTotal);
     var tePalItem = document.querySelector('#palette .pal-item[data-type="custom_corsa_1128"]');
     check('v1.4.1: встроенный разъём в палитре без кнопок ✎ и × (не пользовательский)', !!tePalItem && !tePalItem.querySelector('.pal-edit') && !tePalItem.querySelector('.pal-del'), '');
     var nTe = SW.project.components.length;
@@ -1322,8 +1325,8 @@
     check('v1.6.0: у DL040-20S и GT150.35-3S-6 плитка теперь image с PNG-рендером, а не пути вида сверху', LIB['custom_corsa_856'].paletteIllo().indexOf('<image href="data:image/png;base64,') === 0 && LIB['custom_corsa_1128'].paletteIllo().indexOf('<image href="data:image/png;base64,') === 0, '');
     check('v1.6.0: вид сверху (vec.top) и распиновка у разъёмов сохранены', LIB['custom_corsa_856'].aiModel.vec.top.inner.length === 169 && LIB['custom_corsa_1128'].aiModel.vec.top.inner.length === 91 && LIB['custom_corsa_856'].aiModel.vec.pinout.inner.length === 152, '');
     document.querySelector('.side.left .side-tab[data-tab="lib"]').click(); SW.state.viewMode = 'schem'; SW.render(); await sleep(200);
-    var teHead = document.querySelector('#palette .pal-subcat-head[data-subcat-toggle="conn:TE"]');
-    if (teHead && teHead.getAttribute('aria-expanded') === 'false') { teHead.click(); await sleep(150); }
+    Array.prototype.forEach.call(document.querySelectorAll('#palette .pal-subcat-head[data-subcat-toggle^="conn:TE:"]'), function (h) { if (h.getAttribute('aria-expanded') === 'false') h.click(); });
+    await sleep(150);
     var tePal = document.querySelector('#palette .pal-item[data-type="custom_corsa_856"]');
     var teImg = tePal && tePal.querySelector('svg.conn-illo image');
     check('v1.6.0: плитка DL040-20S в группе TE / CORSA показывает 3D-рендер <image>', !!teImg && /^data:image\/png;base64,/.test(teImg.getAttribute('href') || ''), tePal ? tePal.innerHTML.slice(0, 120) : 'no palette item');
@@ -1379,6 +1382,38 @@
     check('v1.8.0: 3D-превью SS15-4S раскрашено (красная вставка + жёлтый уплотнитель)', satSS15 > 0.15, satSS15);
     check('v1.8.0: серый DL040-20S остаётся серым (белая вставка / серый корпус)', satDL040 >= 0 && satDL040 < 0.08, satDL040);
     check('v1.8.0: у всех 25 превью цветной isoImg (data:image/png;base64)', (function () { var n = 0; Object.keys(LIB).forEach(function (k) { if (LIB[k].builtinConn && /^data:image\/png;base64,/.test(LIB[k].isoImg || '')) n++; }); return n === 25; })(), '');
+
+    /* ---------- v1.9.0: распиновка крупнее и непрозрачная; выделение белое/чёрное ---------- */
+    var poOuter = 0, poBad = [];
+    Object.keys(LIB).forEach(function (k) {
+      var d = LIB[k];
+      if (d.builtinConn && d.aiModel && d.aiModel.vec && d.aiModel.vec.pinout) {
+        var o = d.aiModel.vec.pinout.outer || [];
+        if (o.length >= 1 && /^M/.test(o[0] || '') && /Z$/.test(o[0] || '') && o[0].length > 100) poOuter++; else poBad.push(k);
+      }
+    });
+    check('v1.9.0: у всех 26 встроенных разъёмов есть замкнутый контур силуэта (outer) для непрозрачной заливки', poOuter === 26 && poBad.length === 0, poOuter + ' ' + poBad.join(','));
+    var v19c = SW.addComponent('custom_corsa_856', 1200, 900);
+    SW.state.sel = {}; SW.state.sel[v19c.id] = true; SW.state.rightTab = 'props';
+    document.body.classList.add('right-open');
+    SW.state.viewMode = 'schem'; SW.render(); await sleep(350);
+    var pinBox = document.querySelector('#inspector .pinout-box.face-box');
+    var pinSvg = pinBox && pinBox.querySelector('svg');
+    var pinFill = pinBox && pinBox.querySelector('path[fill="#1c2836"]');
+    check('v1.9.0: распиновка в свойствах залита непрозрачным цветом (#1c2836), а не прозрачная', !!pinFill && pinFill.getAttribute('stroke') === '#c9d8e9', pinFill ? pinFill.getAttribute('fill') : 'no fill path');
+    check('v1.9.0: контуры распиновки стали толще — stroke-width 4 (внешний) и 2.5 (внутренние)', !!pinBox && !!pinBox.querySelector('path[stroke-width="4"]') && !!pinBox.querySelector('path[stroke-width="2.5"]'), '');
+    check('v1.9.0: блок распиновки в свойствах растянут на всю ширину панели (>315px)', !!pinSvg && pinSvg.getBoundingClientRect().width >= 315, pinSvg ? Math.round(pinSvg.getBoundingClientRect().width) : 0);
+    var selStroke = getComputedStyle(document.querySelector('.comp.selected .face-card-bg')).stroke;
+    check('v1.9.0: выделение компонента белое в тёмной теме (stroke rgb(255,255,255))', selStroke === 'rgb(255, 255, 255)', selStroke);
+    v19c.showPin = true; SW.render(); await sleep(300);
+    var canvasPinSvg = document.querySelector('.pin-illo svg');
+    check('v1.9.0: распиновка на канве крупнее (ширина > 300px вместо 260)', !!canvasPinSvg && Number(canvasPinSvg.getAttribute('width')) > 300, canvasPinSvg ? canvasPinSvg.getAttribute('width') : 'none');
+    SW.setTheme('light'); await sleep(450);
+    var selStrokeL = getComputedStyle(document.querySelector('.comp.selected .face-card-bg')).stroke;
+    var bodyFilter = getComputedStyle(document.body).filter || '';
+    var wiresSel = getComputedStyle(document.querySelector('#layerWires')).getPropertyValue('--sel').trim();
+    check('v1.9.0: в светлой теме выделение белое + фильтр инверсии → чёрный; в слое проводов --sel явно чёрный', selStrokeL === 'rgb(255, 255, 255)' && bodyFilter.indexOf('invert(1)') >= 0 && wiresSel === '#000000', selStrokeL + ' | ' + bodyFilter.slice(0, 40) + ' | ' + wiresSel);
+    SW.setTheme('dark'); await sleep(450);
   } catch (e) {
     fail++; out.push('EXCEPTION ' + (e && e.stack ? e.stack : e));
   }

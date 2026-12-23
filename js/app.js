@@ -5,7 +5,7 @@
 
   /* Версия приложения. Должна совпадать с тегом релиза на GitHub (vX.Y.Z).
      Это единственный источник версии: build.ps1 и заголовок окна читают её отсюда. */
-  var APP_VERSION = '1.8.0';
+  var APP_VERSION = '1.9.0';
 
   var SVGNS = 'http://www.w3.org/2000/svg';
   var KEY = 'sportwire.autosave.v1';
@@ -2346,7 +2346,7 @@ function wireBends(w) {
     if (hpf && !hpf.hidden && state.hPinoutId === c.id) openHPinout(c.id);
     return true;
   }
-  var PIN_ILLO_SC = 0.55;
+  var PIN_ILLO_SC = 0.68;
   var PIN_ILLO_TOGGLE_SZ = 20;
   var PIN_ILLO_TOGGLE_TOP = 21;
   var PIN_ILLO_TOP_OFF = 8;
@@ -2542,7 +2542,8 @@ function wireBends(w) {
     /* Иллюстрация по 3D-модели: пропорции берём из ортогонального вида модели */
     if (def && def.aiModel && def.aiModel.pinoutW) {
       var mw = Math.round(472 * PIN_ILLO_SC);
-      return { w: mw, h: Math.max(82, Math.min(190, Math.round(mw * def.aiModel.pinoutH / def.aiModel.pinoutW))) };
+      /* высота — по пропорциям контура, без обрезки: иначе высокие разъёмы (DL040-20S и др.) залезали под карточку */
+      return { w: mw, h: Math.max(82, Math.round(mw * def.aiModel.pinoutH / def.aiModel.pinoutW)) };
     }
     /* PDM30 и Fury — два корпуса TE 2389578, размер иллюстрации как у TE C-2389578 */
     return { w: Math.round(472 * PIN_ILLO_SC), h: Math.round(238 * PIN_ILLO_SC) };
@@ -10383,17 +10384,31 @@ if (startBendDraft(w, wpt)) renderAll();
           { key: 'conn:DT', series: 'DT', title: 'DT', color: '#d7dde5' },
           { key: 'conn:DTM', series: 'DTM', title: 'DTM', color: '#8fe08f' },
           { key: 'conn:DTP', series: 'DTP', title: 'DTP', color: '#ffb454' },
-          { key: 'conn:SS34', ss34: true, title: 'TE SUPERSEAL 1.0', color: '#ff9a4d' },
-          { key: 'conn:TE', builtinConn: true, title: 'TE / CORSA', color: '#7cc4ff' }
+          { key: 'conn:SS34', ss34: true, title: 'TE SUPERSEAL 1.0', color: '#ff9a4d' }
         ];
         groups.forEach(function (g) {
           var list = all.filter(function (id) {
             var d = LIB[id];
-            return (g.ss34 ? !!d.ss34 : (g.builtinConn ? !!d.builtinConn : d.series === g.series)) && matchItem(id);
+            return (g.ss34 ? !!d.ss34 : d.series === g.series) && matchItem(id);
           });
           if (!list.length) return;
           total += list.length;
           sub += paletteSubgroupHtml(g.key, g.title, g.color, list, q);
+        });
+        /* v1.9.0: встроенные TE / Corsa — без общего заголовка «TE / CORSA»:
+           отдельные сворачиваемые группы («вкладки») по числу контактов */
+        var teByPins = {};
+        all.forEach(function (id) {
+          var d = LIB[id];
+          if (!d.builtinConn || !matchItem(id)) return;
+          var n = (d.pins || []).length;
+          if (!teByPins[n]) teByPins[n] = [];
+          teByPins[n].push(id);
+        });
+        Object.keys(teByPins).map(Number).sort(function (a, b) { return a - b; }).forEach(function (n) {
+          var list = teByPins[n];
+          total += list.length;
+          sub += paletteSubgroupHtml('conn:TE:' + n, n + ' конт.', '#7cc4ff', list, q);
         });
         var extras = all.filter(function (id) { return !LIB[id].series && !LIB[id].ss34 && !LIB[id].builtinConn && matchItem(id); });
         if (extras.length) {
@@ -17382,11 +17397,13 @@ var cmh = e.target.closest ? e.target.closest('[data-cm-h]') : null;
     var v = model.vec[kind], W = kind === 'top' ? model.topW : model.pinoutW, H = kind === 'top' ? model.topH : model.pinoutH;
     var pal = inPrint
       ? { ofill: '#ffffff', ostroke: '#1a2026', ow: 2.0, istroke: '#5f6d7b', iw: 1.25 }
-      : { ofill: '#0c131a', ostroke: '#93a8bd', ow: 2.2, istroke: '#546b81', iw: 1.45 };
+      : (kind === 'pinout'
+        ? { ofill: '#1c2836', ostroke: '#c9d8e9', ow: 4.0, istroke: '#8aa6c1', iw: 2.5 }
+        : { ofill: '#0c131a', ostroke: '#93a8bd', ow: 2.2, istroke: '#546b81', iw: 1.45 });
     var s = '';
     var contours = '';
     (v.outer || []).forEach(function (d) { contours += '<path d="' + d + '" fill="' + pal.ofill + '" stroke="' + pal.ostroke + '" stroke-width="' + pal.ow + '" stroke-linejoin="round"/>'; });
-    (v.inner || []).forEach(function (d) { contours += '<path d="' + d + '" fill="none" stroke="' + pal.istroke + '" stroke-width="' + pal.iw + '" stroke-linejoin="round" opacity="0.9"/>'; });
+    (v.inner || []).forEach(function (d) { contours += '<path d="' + d + '" fill="none" stroke="' + pal.istroke + '" stroke-width="' + pal.iw + '" stroke-linejoin="round"' + (kind === 'pinout' && !inPrint ? '' : ' opacity="0.9"') + '/>'; });
     /* разворот пинов: зеркалим контуры по горизонтали, номера остаются читаемыми (справа налево) */
     if (flip) s += '<g transform="translate(' + W + ',0) scale(-1,1)">' + contours + '</g>'; else s += contours;
     if (kind !== 'pinout' || !pins || !pins.length) return s;
@@ -17406,7 +17423,7 @@ var cmh = e.target.closest ? e.target.closest('[data-cm-h]') : null;
       var bw = ubw, bh = ubh;
       var rx = Math.min(bw, bh) * (Math.abs(bw - bh) < Math.min(bw, bh) * 0.25 ? 0.5 : 0.28);
       if (interactive) s += '<g data-aipin="' + i + '" class="ai-pin-g">';
-      s += '<rect x="' + round1(cx - bw / 2) + '" y="' + round1(cy - bh / 2) + '" width="' + round1(bw) + '" height="' + round1(bh) + '" rx="' + round1(rx) + '" fill="' + (inPrint ? '#ffffff' : '#070d13') + '" stroke="' + esc(aiModelPinStroke(p.color, inPrint)) + '" stroke-width="' + (inPrint ? 1.8 : 2.0) + '"/>';
+      s += '<rect x="' + round1(cx - bw / 2) + '" y="' + round1(cy - bh / 2) + '" width="' + round1(bw) + '" height="' + round1(bh) + '" rx="' + round1(rx) + '" fill="' + (inPrint ? '#ffffff' : '#070d13') + '" stroke="' + esc(aiModelPinStroke(p.color, inPrint)) + '" stroke-width="' + (inPrint ? 1.8 : 2.6) + '"/>';
       var lab = p.label != null ? String(p.label) : String(p.id);
       var fs = Math.min(34, Math.min(bw, bh) * 0.56);
       if (lab.length > 2) fs *= 0.78;
