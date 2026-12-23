@@ -961,6 +961,40 @@
     // возврат на «Компоненты» — поиск снова про компоненты, подсказка прежняя
     var libTab2 = document.querySelector('.side.left .side-tab[data-tab="lib"]'); if (libTab2) libTab2.click(); await sleep(250);
     check('v1.14.0: на вкладке «Компоненты» подсказка поиска снова «Поиск компонента»', srchEl.placeholder === 'Поиск компонента' && srchEl.value === '', srchEl.placeholder + '|' + srchEl.value);
+
+    /* ---------- v1.15.0: выделение компонента на принципиальной схеме — белое, а не оранжевое ---------- */
+    var pA0 = SW.addComponent('dt2', 500, 500);
+    var pB0 = SW.addComponent('dtm2', 800, 500);
+    SW.project.wires.push({ id: 'wpr_test', a: { c: pA0.id, p: '1' }, b: { c: pB0.id, p: '1' }, color: '#c62828', color2: null, colorName: 'красный', gauge: 0.75, label: 'WP1', offset: 0 });
+    SW.render(); await sleep(200);
+    var vbtnP = document.querySelector('.view-btn[data-view="principal"]'); if (vbtnP) vbtnP.click();
+    await sleep(700);
+    var ptItemP = document.querySelector('[data-pt-comp]');
+    if (ptItemP) { ptItemP.click(); await sleep(450); }
+    var pBlockP = document.querySelector('#board [data-pcomp]');
+    check('v1.15.0: компонент добавлен на лист принципиальной схемы', !!pBlockP, '');
+    if (pBlockP) {
+      var pbr = pBlockP.getBoundingClientRect();
+      var pbx = pbr.left + pbr.width / 2, pby = pbr.top + pbr.height / 2;
+      var pBoardP = document.getElementById('board');
+      pBlockP.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, button: 0, buttons: 1, clientX: pbx, clientY: pby, pointerId: 1, pointerType: 'mouse', isPrimary: true }));
+      await sleep(80);
+      pBoardP.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, cancelable: true, button: 0, buttons: 0, clientX: pbx, clientY: pby, pointerId: 1, pointerType: 'mouse', isPrimary: true }));
+      await sleep(300);
+    }
+    var pSelBlock = document.querySelector('#board .p-block.selected');
+    var pSelBody = pSelBlock ? pSelBlock.querySelector('.p-block-body') : null;
+    var pSelStroke = pSelBody ? getComputedStyle(pSelBody).stroke : '';
+    check('v1.15.0: клик по компоненту на принципиальной схеме выделяет его белой рамкой (не оранжевой)', !!pSelBlock && pSelStroke === 'rgb(255, 255, 255)', pSelStroke || 'нет выделенного блока');
+    var pHandles = pSelBlock ? pSelBlock.querySelectorAll('.p-resize-handle') : [];
+    var pHandlesWhite = pHandles.length === 4;
+    for (var phi = 0; phi < pHandles.length; phi++) { if (getComputedStyle(pHandles[phi]).stroke !== 'rgb(255, 255, 255)') pHandlesWhite = false; }
+    check('v1.15.0: маркеры изменения размера выделенного блока тоже белые (4 шт.)', pHandlesWhite, pHandles.length + ' handles');
+    var pBlockHtml = pSelBlock ? pSelBlock.outerHTML.replace(/<circle class="p-block-accent"[^>]*>/g, '') : '';
+    check('v1.15.0: в выделенном блоке нет оранжевой обводки (#ff7a1a / rgb(255,122,26))', !!pSelBlock && pBlockHtml.indexOf('#ff7a1a') < 0 && pBlockHtml.indexOf('rgb(255, 122, 26)') < 0 && pBlockHtml.indexOf('rgb(255,122,26)') < 0, pBlockHtml.slice(0, 90));
+    // возврат в «Схему» — выделение компонента прежнее (белое)
+    var vbtnS = document.querySelector('.view-btn[data-view="schem"]'); if (vbtnS) vbtnS.click();
+    await sleep(400);
   } catch (e) {
     fail++; out.push('EXCEPTION ' + (e && e.stack ? e.stack : e));
   }

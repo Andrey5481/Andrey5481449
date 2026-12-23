@@ -5,7 +5,7 @@
 
   /* Версия приложения. Должна совпадать с тегом релиза на GitHub (vX.Y.Z).
      Это единственный источник версии: build.ps1 и заголовок окна читают её отсюда. */
-  var APP_VERSION = '1.14.0';
+  var APP_VERSION = '1.15.0';
 
   var SVGNS = 'http://www.w3.org/2000/svg';
   var KEY = 'sportwire.autosave.v1';
@@ -7579,7 +7579,7 @@ if (startBendDraft(w, wpt)) renderAll();
     var pts = [['nw', 0, 0], ['ne', w, 0], ['se', w, h], ['sw', 0, h]];
     var s = '<g class="p-handles">';
     pts.forEach(function (p) {
-      s += '<rect class="p-resize-handle" data-presize="' + p[0] + '" data-pcid="' + c.id + '" x="' + (p[1] - 7) + '" y="' + (p[2] - 7) + '" width="14" height="14" rx="2.5" fill="#ffffff" stroke="#ff7a1a" stroke-width="1.8"/>';
+      s += '<rect class="p-resize-handle" data-presize="' + p[0] + '" data-pcid="' + c.id + '" x="' + (p[1] - 7) + '" y="' + (p[2] - 7) + '" width="14" height="14" rx="2.5" fill="#ffffff" stroke="#ffffff" stroke-width="1.8"/>';
     });
     return s + '</g>';
   }
@@ -7784,14 +7784,14 @@ if (startBendDraft(w, wpt)) renderAll();
         var gMaxChars = Math.max(4, Math.floor((w - 12) / 6.2));
         s += '<text class="p-ground-name" x="' + round1(gx) + '" y="' + round1(labelY + 14) + '" text-anchor="middle" fill="#52677b" font-size="10.5" font-family="Segoe UI,Inter,system-ui,sans-serif">' + esc(shortName(c.name || def.name || '', gMaxChars)) + '</text>';
       }
-      if (sel) s += '<rect x="-5" y="-5" width="' + (w + 10) + '" height="' + (h + 10) + '" rx="8" fill="none" stroke="#ff7a1a" stroke-width="1.6" stroke-dasharray="6 4"/>';
+      if (sel) s += '<rect x="-5" y="-5" width="' + (w + 10) + '" height="' + (h + 10) + '" rx="8" fill="none" stroke="#ffffff" stroke-width="1.6" stroke-dasharray="6 4"/>';
     } else {
       /* Корпус блока: мягкая «карточка» — скруглённые углы, лёгкий градиент, акцентная точка, тонкая обводка и тень */
       var gradId = 'pbg-' + String(c.id).replace(/[^A-Za-z0-9_-]/g, '_');
       if (!inPrint) {
         s += '<defs><linearGradient id="' + gradId + '" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#eef4fa"/></linearGradient></defs>';
       }
-      s += '<rect class="p-block-body" x="0" y="0" width="' + w + '" height="' + h + '" rx="9" fill="' + (inPrint ? '#ffffff' : 'url(#' + gradId + ')') + '" stroke="' + (sel ? '#ff7a1a' : (inPrint ? '#2b3d4f' : '#b3c4d4')) + '" stroke-width="' + (sel ? 2.2 : 1.5) + '"/>';
+      s += '<rect class="p-block-body" x="0" y="0" width="' + w + '" height="' + h + '" rx="9" fill="' + (inPrint ? '#ffffff' : 'url(#' + gradId + ')') + '" stroke="' + (sel ? '#ffffff' : (inPrint ? '#2b3d4f' : '#b3c4d4')) + '" stroke-width="' + (sel ? 2.2 : 1.5) + '"/>';
       if (!inPrint) {
         s += '<path class="p-block-gloss" d="M9 1 H' + (w - 9) + ' Q' + (w - 1) + ' 1 ' + (w - 1) + ' 9" fill="none" stroke="#ffffff" stroke-opacity=".9" stroke-width="1.4" pointer-events="none"/>';
       }
