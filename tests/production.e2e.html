@@ -245,7 +245,7 @@
     <div class="status-right">
       <span id="statSave" class="save-ind">Автосохранение включено</span>
       <span class="dot-sep"></span>
-      <span id="statVersion" class="ver-chip" title="Версия SportWire Studio">v1.13.0</span>
+      <span id="statVersion" class="ver-chip" title="Версия SportWire Studio">v1.14.0</span>
       <span class="dot-sep"></span>
       <span id="statZoom">100%</span>
     </div>
@@ -598,7 +598,7 @@
     </div>
     <div class="st-foot">
       <button class="btn ghost st-reset" id="stReset" type="button">Сбросить настройки</button>
-      <div class="st-version" id="stVersion">SportWire Studio · версия 1.13.0</div>
+      <div class="st-version" id="stVersion">SportWire Studio · версия 1.14.0</div>
       <div class="st-foot-actions">
         <button class="btn primary" id="stDone" type="button">Готово</button>
       </div>
@@ -1644,6 +1644,38 @@
     document.getElementById('devSave').click(); await sleep(350);
     var newGrpHeads = Array.prototype.slice.call(palDev.querySelectorAll('.dev-subcat .pal-subcat-head')).map(function (h) { return h.querySelector('.pal-subcat-name').textContent; });
     check('v1.13.0: новое назначение «Питание», введённое при создании, стало группой-«вкладкой» в устройствах', newGrpHeads.indexOf('Питание') >= 0 && palDev.textContent.indexOf('Тест-устройство') >= 0, newGrpHeads.join('|'));
+
+    /* ---------- v1.14.0: поиск в «Устройствах» — по названию, назначению и разъёму ---------- */
+    document.body.classList.add('left-open');
+    var devTab2 = document.querySelector('.side.left .side-tab[data-tab="devices"]'); if (devTab2) devTab2.click();
+    await sleep(300);
+    var srchEl = document.getElementById('search');
+    var srRow = document.querySelector('.search-row');
+    check('v1.14.0: в «Устройствах» видна строка поиска с подсказкой «Поиск устройства…»', !!srchEl && !!srRow && srRow.style.display !== 'none' && srchEl.placeholder === 'Поиск устройства…', srchEl ? srchEl.placeholder : 'no input');
+    var palDev2 = document.getElementById('palette');
+    function devHeadsNow() { return Array.prototype.slice.call(palDev2.querySelectorAll('.dev-subcat .pal-subcat-head')).map(function (h) { return h.querySelector('.pal-subcat-name').textContent; }); }
+    srchEl.value = 'мотор'; srchEl.dispatchEvent(new Event('input', { bubbles: true })); await sleep(200);
+    var gh1 = devHeadsNow();
+    check('v1.14.0: поиск «мотор» (по назначению) оставляет только группу «Мотор» с её устройствами', gh1.join('|') === 'Мотор' && palDev2.textContent.indexOf('Датчик коленвала') >= 0 && palDev2.textContent.indexOf('PDM30') < 0 && palDev2.textContent.indexOf('Тест-устройство') < 0, gh1.join('|'));
+    srchEl.value = 'pdm'; srchEl.dispatchEvent(new Event('input', { bubbles: true })); await sleep(200);
+    var gh2 = devHeadsNow();
+    check('v1.14.0: поиск «pdm» находит встроенный PDM30', gh2.join('|') === 'Встроенные' && palDev2.textContent.indexOf('PDM30') >= 0 && palDev2.textContent.indexOf('Датчик коленвала') < 0, gh2.join('|'));
+    srchEl.value = 'щщщнет'; srchEl.dispatchEvent(new Event('input', { bubbles: true })); await sleep(200);
+    check('v1.14.0: при отсутствии совпадений показано «Ничего не найдено»', !!palDev2.querySelector('.pal-empty') && palDev2.textContent.indexOf('Ничего не найдено') >= 0, palDev2.textContent.slice(0, 60));
+    srchEl.value = ''; srchEl.dispatchEvent(new Event('input', { bubbles: true })); await sleep(200);
+    var gh3 = devHeadsNow();
+    check('v1.14.0: очистка поиска возвращает все группы устройств', gh3.indexOf('Встроенные') >= 0 && gh3.indexOf('Мотор') >= 0 && gh3.indexOf('Питание') >= 0, gh3.join('|'));
+    // свёрнутую группу поиск раскрывает сам
+    var mh3 = Array.prototype.slice.call(palDev2.querySelectorAll('.dev-subcat .pal-subcat-head')).filter(function (h) { return h.querySelector('.pal-subcat-name').textContent === 'Мотор'; })[0];
+    if (mh3) mh3.click(); await sleep(150);
+    srchEl.value = 'датчик'; srchEl.dispatchEvent(new Event('input', { bubbles: true })); await sleep(200);
+    var mh4 = Array.prototype.slice.call(palDev2.querySelectorAll('.dev-subcat .pal-subcat-head')).filter(function (h) { return h.querySelector('.pal-subcat-name').textContent === 'Мотор'; })[0];
+    var vis4 = 0; if (mh4) Array.prototype.forEach.call(mh4.closest('.dev-subcat').querySelectorAll('.dev-item'), function (r) { if (r.getBoundingClientRect().height > 0) vis4++; });
+    check('v1.14.0: при поиске даже свёрнутая группа назначения раскрывается сама', !!mh4 && vis4 >= 1 && !mh4.closest('.dev-subcat').classList.contains('collapsed'), 'visible=' + vis4);
+    srchEl.value = ''; srchEl.dispatchEvent(new Event('input', { bubbles: true })); await sleep(200);
+    // возврат на «Компоненты» — поиск снова про компоненты, подсказка прежняя
+    var libTab2 = document.querySelector('.side.left .side-tab[data-tab="lib"]'); if (libTab2) libTab2.click(); await sleep(250);
+    check('v1.14.0: на вкладке «Компоненты» подсказка поиска снова «Поиск компонента»', srchEl.placeholder === 'Поиск компонента' && srchEl.value === '', srchEl.placeholder + '|' + srchEl.value);
   } catch (e) {
     fail++; out.push('EXCEPTION ' + (e && e.stack ? e.stack : e));
   }

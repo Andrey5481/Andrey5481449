@@ -5,7 +5,7 @@
 
   /* Версия приложения. Должна совпадать с тегом релиза на GitHub (vX.Y.Z).
      Это единственный источник версии: build.ps1 и заголовок окна читают её отсюда. */
-  var APP_VERSION = '1.13.0';
+  var APP_VERSION = '1.14.0';
 
   var SVGNS = 'http://www.w3.org/2000/svg';
   var KEY = 'sportwire.autosave.v1';
@@ -10392,8 +10392,8 @@ if (startBendDraft(w, wpt)) renderAll();
     for (var i = 0; i < str.length; i++) hh = (hh * 31 + str.charCodeAt(i)) & 0xffff;
     return 'hsl(' + (hh % 360) + ', 58%, 62%)';
   }
-  function deviceGroupHtml(key, title, color, cards) {
-    var collapsed = !!paletteCollapsed[key];
+  function deviceGroupHtml(key, title, color, cards, q) {
+    var collapsed = !q && !!paletteCollapsed[key];
     return '<div class="pal-subcat dev-subcat' + (collapsed ? ' collapsed' : '') + '" data-subcat-wrap="' + esc(key) + '">' +
       '<button type="button" class="pal-subcat-head" data-subcat-toggle="' + esc(key) + '" aria-expanded="' + (collapsed ? 'false' : 'true') + '" title="' + (collapsed ? 'Развернуть' : 'Свернуть') + '">' +
         '<span class="pal-subcat-dot" style="background:' + color + '"></span>' +
@@ -10419,15 +10419,31 @@ if (startBendDraft(w, wpt)) renderAll();
   }
   function renderDevices() {
     var el = $('#palette');
+    var st = el.scrollTop;
+    var q = ($('#search').value || '').trim().toLowerCase();
     var html = '<div class="pal-actions"><button class="btn ghost" id="btnNewDevice" title="Создать своё устройство: фото, назначение, название и разъём из компонентов">+ Создать устройство</button></div>';
-    html += '<div class="cat"><div class="cat-title">Устройства</div>' +
-      deviceGroupHtml('dev:builtin', 'Встроенные', '#9aa4ad', [
-        deviceCardHtml('pdm30', 'PDM30', 'Блок распределения питания · 30 выходов · 68 конт.'),
-        deviceCardHtml('fury', 'G4X Fury', 'ЭБУ управления двигателем · 68 конт.')
-      ]) + '</div>';
-    if (customDevices.length) {
+    var anyShown = false;
+    /* встроенные устройства */
+    var builtinDefs = [
+      { type: 'pdm30', name: 'PDM30', sub: 'Блок распределения питания · 30 выходов · 68 конт.' },
+      { type: 'fury', name: 'G4X Fury', sub: 'ЭБУ управления двигателем · 68 конт.' }
+    ].filter(function (b) { return !q || (b.name + ' ' + b.sub + ' ' + b.type).toLowerCase().indexOf(q) >= 0; });
+    if (builtinDefs.length) {
+      anyShown = true;
+      html += '<div class="cat"><div class="cat-title">Устройства</div>' +
+        deviceGroupHtml('dev:builtin', 'Встроенные', '#9aa4ad', builtinDefs.map(function (b) { return deviceCardHtml(b.type, b.name, b.sub); }), q) + '</div>';
+    }
+    /* свои устройства — по назначению; поиск идёт по названию, назначению и разъёму */
+    var devList = customDevices.filter(function (d) {
+      if (!q) return true;
+      var def = LIB[d.connector];
+      var hay = (String(d.name || '') + ' ' + String(d.fraction || '') + ' ' + (def ? def.name : '') + ' ' + String(d.connector || '')).toLowerCase();
+      return hay.indexOf(q) >= 0;
+    });
+    if (devList.length) {
+      anyShown = true;
       var groups = {}, order = [];
-      customDevices.forEach(function (d) {
+      devList.forEach(function (d) {
         var fr = String(d.fraction == null ? '' : d.fraction).trim() || 'Без назначения';
         if (!groups[fr]) { groups[fr] = []; order.push(fr); }
         groups[fr].push(d);
@@ -10436,10 +10452,13 @@ if (startBendDraft(w, wpt)) renderAll();
       if (noIdx >= 0) { order.splice(noIdx, 1); order.push('Без назначения'); }
       html += '<div class="cat"><div class="cat-title">Свои устройства</div>' + order.map(function (fr) {
         var col = fr === 'Без назначения' ? '#6b7785' : devPurposeColor(fr);
-        return deviceGroupHtml('dev:' + fr, fr, col, groups[fr].map(deviceCustomCardHtml));
+        return deviceGroupHtml('dev:' + fr, fr, col, groups[fr].map(deviceCustomCardHtml), q);
       }).join('') + '</div>';
     }
+    if (!anyShown && q) html = '<div class="pal-actions"><button class="btn ghost" id="btnNewDevice" title="Создать своё устройство: фото, назначение, название и разъём из компонентов">+ Создать устройство</button></div>' +
+      '<div class="pal-empty">Ничего не найдено по запросу «' + esc(($('#search').value || '').trim()) + '».</div>';
     el.innerHTML = html;
+    el.scrollTop = st;
   }
   (function bindDevPurposeChips() {
     document.addEventListener('click', function (e) {
@@ -14518,12 +14537,13 @@ function renderInspector() {
       var group = tb.parentElement;
       group.querySelectorAll('.side-tab').forEach(function (x) { x.classList.remove('active'); });
       tb.classList.add('active');
+      var srchI = $('#search');
       if (tb.dataset.tab === 'mods') renderModules();
-      if (tb.dataset.tab === 'wires') renderWireLib();
-      if (tb.dataset.tab === 'devices') renderDevices();
-      if (tb.dataset.tab === 'lib') { $('#search').value = ''; renderPalette(); }
+      if (tb.dataset.tab === 'wires') { srchI.value = ''; srchI.placeholder = 'Поиск компонента'; renderWireLib(); }
+      if (tb.dataset.tab === 'devices') { srchI.value = ''; srchI.placeholder = 'Поиск устройства…'; renderDevices(); }
+      if (tb.dataset.tab === 'lib') { srchI.value = ''; srchI.placeholder = 'Поиск компонента'; renderPalette(); }
       var sr = document.querySelector('.search-row');
-      if (sr) sr.style.display = (tb.dataset.tab === 'lib' || tb.dataset.tab === 'wires') ? 'flex' : 'none';
+      if (sr) sr.style.display = (tb.dataset.tab === 'lib' || tb.dataset.tab === 'wires' || tb.dataset.tab === 'devices') ? 'flex' : 'none';
       if (tb.closest('.side.right')) { setRightTab(tb.dataset.tab); renderInspector(); }
     });
   });
