@@ -5,7 +5,7 @@
 
   /* Версия приложения. Должна совпадать с тегом релиза на GitHub (vX.Y.Z).
      Это единственный источник версии: build.ps1 и заголовок окна читают её отсюда. */
-  var APP_VERSION = '1.17.0';
+  var APP_VERSION = '1.18.0';
 
   var SVGNS = 'http://www.w3.org/2000/svg';
   var KEY = 'sportwire.autosave.v1';
@@ -170,6 +170,13 @@
       if (o.wireColor && WIRE_BASE[o.wireColor]) out.wireColor = o.wireColor;
       if (o.wireStripe && WIRE_BASE[o.wireStripe]) out.wireStripe = o.wireStripe;
     }
+    var oai = (o.ai && typeof o.ai === 'object') ? o.ai : {};
+    out.ai = {
+      key: typeof oai.key === 'string' ? oai.key : '',
+      base: typeof oai.base === 'string' ? oai.base : '',
+      provider: typeof oai.provider === 'string' ? oai.provider : '',
+      model: typeof oai.model === 'string' ? oai.model : ''
+    };
     if (Array.isArray(o.wireMarkers)) {
       out.wireMarkers = o.wireMarkers.filter(function (m) { return m && typeof m.color === 'string' && isFinite(Number(m.offset)); })
         .slice(0, 16).map(function (m) { return { color: m.color, offset: Math.max(0, Math.min(500, Number(m.offset) || 0)) }; });
@@ -15253,6 +15260,14 @@ function renderInspector() {
     if ((el = document.getElementById('stWireStripe'))) el.value = s;
     var rb = document.getElementById('stReset');
     if (rb) { delete rb.dataset.armed; rb.textContent = 'Сбросить настройки'; }
+    var aic = aiSettings();
+    if ((el = document.getElementById('stAiKey'))) el.value = aic.key;
+    if ((el = document.getElementById('stAiBase'))) el.value = aic.base;
+    if ((el = document.getElementById('stAiProvider'))) el.value = aic.provider;
+    if ((el = document.getElementById('stAiModel'))) el.value = aic.model;
+    var aiStat = document.getElementById('stAiStatus');
+    if (aiStat) { delete aiStat.dataset.msg; aiStat.textContent = ''; aiStat.style.color = ''; }
+    aiUpdateFootNote();
     var sv = document.getElementById('stVersion');
     if (sv) sv.textContent = 'SportWire Studio · версия ' + APP_VERSION;
     var svb = document.getElementById('statVersion');
@@ -15277,6 +15292,7 @@ function renderInspector() {
     appSettings.wireGauge = DEFAULT_SETTINGS.wireGauge;
     appSettings.wireColor = DEFAULT_SETTINGS.wireColor;
     appSettings.wireStripe = '';
+    appSettings.ai = { key: '', base: '', provider: '', model: '' };
     try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(appSettings)); } catch (e) { }
     applySettingsToRuntime();
     renderAll();
@@ -16997,1025 +17013,227 @@ var cmh = e.target.closest ? e.target.closest('[data-cm-h]') : null;
   document.addEventListener('keyup', function (e) { if (e.key === ' ' || e.code === 'Space') state.spaceDown = false; });
 
   /* ===================== ИИ-помощник: генерация компонентов по описанию ===================== */
-  var aiState = { spec: null, model: null, parsed: null, orient: { pin: 'auto', top: 'auto' }, thumbs: null, lastPrompt: '', editMode: false, pinDrag: null };
-  function aiColorFromText(text, fallback) {
-    var s = String(text || '').toLowerCase();
-    var rules = [
-      ['красн', '#c62828'], ['плюс', '#c62828'], ['питани', '#c62828'], ['power', '#c62828'], ['vcc', '#c62828'],
-      ['чёрн', '#1c1f24'], ['черн', '#1c1f24'], ['масс', '#1c1f24'], ['земл', '#1c1f24'], ['gnd', '#1c1f24'], ['минус', '#1c1f24'],
-      ['can-h', '#e8b400'], ['can high', '#e8b400'], ['жёлт', '#e8b400'], ['желт', '#e8b400'],
-      ['can-l', '#2e7d32'], ['can low', '#2e7d32'], ['зелён', '#2e7d32'], ['зелен', '#2e7d32'],
-      ['голуб', '#2f6fb0'], ['син', '#1565c0'],
-      ['бел', '#e6e6e6'],
-      ['оранж', '#ef6c00'],
-      ['розов', '#e05a8a'],
-      ['сер', '#8e8e8e'],
-      ['коричн', '#6d4c41'],
-      ['фиолет', '#6a1b9a'],
-      ['салатов', '#9ccc65']
-    ];
-    for (var i = 0; i < rules.length; i++) if (s.indexOf(rules[i][0]) >= 0) return rules[i][1];
-    return fallback;
-  }
-  function aiParsePinOverrides(text) {
-    var map = {};
-    var re = /(?:^|[\s,;:(])([A-Za-zА-Яа-я]{0,2}\d{1,2})\s*(?::|—|–|-|=)\s*([^;,\n]+)/g;
-    var m;
-    while ((m = re.exec(text))) {
-      var id = String(m[1]).toUpperCase();
-      var raw = String(m[2]);
-      var cut = raw.search(/\s+(?:название|имя|префикс|категория)\s*:/i);
-      if (cut >= 0) raw = raw.slice(0, cut);
-      var desc = raw.replace(/\s+/g, ' ').trim().replace(/[.;,]+$/, '');
-      if (!desc) continue;
-      if (/^(?:название|префикс|категория)\b/i.test(desc)) continue;
-      map[id] = desc;
-    }
-    return map;
-  }
-  /* ---- 3D-модели: разбор STL / OBJ / GLB, автоопределение гнёзд и ортогональные виды ---- */
-  function ai3dParseObj(text) {
-    var vs = [], fi = [];
-    var lines = text.split(/\r?\n/);
-    for (var i = 0; i < lines.length; i++) {
-      var l = lines[i].trim(); if (!l) continue;
-      var c0 = l.charCodeAt(0), c1 = l.charCodeAt(1);
-      if (c0 === 118 && (c1 === 32 || c1 === 9)) {
-        var p = l.split(/\s+/); vs.push(+p[1], +p[2], +p[3]);
-      } else if (c0 === 102 && (c1 === 32 || c1 === 9)) {
-        var q = l.split(/\s+/).slice(1), ids = [];
-        for (var j = 0; j < q.length; j++) { var n = parseInt(q[j].split('/')[0], 10); if (n > 0) ids.push(n - 1); }
-        for (var k = 1; k < ids.length - 1; k++) fi.push(ids[0], ids[k], ids[k + 1]);
-      }
-    }
-    var pos = Float32Array.from(vs), max = pos.length / 3, out = [];
-    for (var z = 0; z < fi.length; z++) if (fi[z] >= 0 && fi[z] < max) out.push(fi[z]);
-    return { pos: pos, idx: Int32Array.from(out) };
-  }
-  function ai3dParseStl(buf) {
-    var dv = new DataView(buf);
-    var n = buf.byteLength >= 84 ? dv.getUint32(80, true) : 0;
-    if (n > 0 && 84 + n * 50 <= buf.byteLength) {
-      var step = Math.max(1, Math.ceil(n / 90000));
-      var tris = Math.floor(n / step);
-      var pos = new Float32Array(tris * 9), idx = new Int32Array(tris * 3), k = 0;
-      for (var ti = 0; ti < n && k < tris; ti += step) {
-        var base = 84 + ti * 50 + 12;
-        for (var j = 0; j < 3; j++) {
-          var o = (k * 3 + j) * 3;
-          pos[o] = dv.getFloat32(base + j * 12, true); pos[o + 1] = dv.getFloat32(base + j * 12 + 4, true); pos[o + 2] = dv.getFloat32(base + j * 12 + 8, true);
-        }
-        idx[k * 3] = k * 3; idx[k * 3 + 1] = k * 3 + 1; idx[k * 3 + 2] = k * 3 + 2; k++;
-      }
-      return { pos: pos, idx: idx };
-    }
-    var text = new TextDecoder('utf-8').decode(buf);
-    var re = /vertex\s+([-+0-9.eE]+)\s+([-+0-9.eE]+)\s+([-+0-9.eE]+)/g, m, vs = [];
-    while ((m = re.exec(text))) vs.push(+m[1], +m[2], +m[3]);
-    var tris2 = Math.floor(vs.length / 9);
-    if (!tris2) throw new Error('В STL не найдено треугольников');
-    var arr = Float32Array.from(vs.slice(0, tris2 * 9)), idx2 = new Int32Array(tris2 * 3);
-    for (var z = 0; z < idx2.length; z++) idx2[z] = z;
-    return { pos: arr, idx: idx2 };
-  }
-  function ai3dMatMul(a, b) {
-    var o = new Array(16);
-    for (var c = 0; c < 4; c++) for (var r = 0; r < 4; r++) {
-      var sum = 0; for (var k = 0; k < 4; k++) sum += a[k * 4 + r] * b[c * 4 + k];
-      o[c * 4 + r] = sum;
-    }
-    return o;
-  }
-  function ai3dNodeLocal(nd) {
-    if (nd.matrix && nd.matrix.length === 16) return nd.matrix.slice();
-    var t = nd.translation || [0, 0, 0], q = nd.rotation || [0, 0, 0, 1], s = nd.scale || [1, 1, 1];
-    var x = q[0], y = q[1], z = q[2], w = q[3];
-    return [
-      (1 - 2 * (y * y + z * z)) * s[0], (2 * (x * y + z * w)) * s[0], (2 * (x * z - y * w)) * s[0], 0,
-      (2 * (x * y - z * w)) * s[1], (1 - 2 * (x * x + z * z)) * s[1], (2 * (y * z + x * w)) * s[1], 0,
-      (2 * (x * z + y * w)) * s[2], (2 * (y * z - x * w)) * s[2], (1 - 2 * (x * x + y * y)) * s[2], 0,
-      t[0], t[1], t[2], 1
-    ];
-  }
-  function ai3dParseGlb(buf) {
-    var dv = new DataView(buf);
-    if (buf.byteLength < 20 || dv.getUint32(0, true) !== 0x46546C67) throw new Error('Некорректный GLB');
-    var off = 12, json = null, bin = null;
-    while (off + 8 <= buf.byteLength) {
-      var len = dv.getUint32(off, true), type = dv.getUint32(off + 4, true), start = off + 8;
-      if (type === 0x4E4F534A) json = JSON.parse(new TextDecoder('utf-8').decode(new Uint8Array(buf, start, len)));
-      else if (type === 0x004E4942) bin = new Uint8Array(buf, start, len);
-      off = start + len;
-    }
-    if (!json || !bin) throw new Error('В GLB нет геометрии');
-    var bdv = new DataView(bin.buffer, bin.byteOffset, bin.byteLength);
-    function readAccessor(ai) {
-      var acc = json.accessors[ai], bv = json.bufferViews[acc.bufferView];
-      var comps = ({ SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4, MAT4: 16 })[acc.type] || 1;
-      var base = (bv.byteOffset || 0) + (acc.byteOffset || 0), stride = bv.byteStride || comps * 4;
-      var out = new Float32Array(acc.count * comps);
-      for (var i = 0; i < acc.count; i++) for (var c = 0; c < comps; c++) out[i * comps + c] = bdv.getFloat32(base + i * stride + c * 4, true);
-      return { data: out, count: acc.count, comps: comps };
-    }
-    function readIndices(ai) {
-      var acc = json.accessors[ai], bv = json.bufferViews[acc.bufferView];
-      var base = (bv.byteOffset || 0) + (acc.byteOffset || 0), out = new Uint32Array(acc.count);
-      for (var i = 0; i < acc.count; i++) {
-        if (acc.componentType === 5125) out[i] = bdv.getUint32(base + i * 4, true);
-        else if (acc.componentType === 5123) out[i] = bdv.getUint16(base + i * 2, true);
-        else out[i] = bdv.getUint8(base + i);
-      }
-      return out;
-    }
-    var positions = [], indices = [];
-    function walk(ni, parentMat) {
-      var nd = json.nodes[ni]; if (!nd) return;
-      var world = ai3dMatMul(parentMat, ai3dNodeLocal(nd));
-      if (nd.mesh != null) {
-        var mesh = json.meshes[nd.mesh];
-        (mesh.primitives || []).forEach(function (pr) {
-          if (pr.mode != null && pr.mode !== 4) return;
-          if (!pr.attributes || pr.attributes.POSITION == null) return;
-          var pa = readAccessor(pr.attributes.POSITION), base = positions.length / 3;
-          for (var i = 0; i < pa.count; i++) {
-            var x = pa.data[i * pa.comps], y = pa.data[i * pa.comps + 1], z = pa.data[i * pa.comps + 2];
-            positions.push(world[0] * x + world[4] * y + world[8] * z + world[12], world[1] * x + world[5] * y + world[9] * z + world[13], world[2] * x + world[6] * y + world[10] * z + world[14]);
-          }
-          if (pr.indices != null) { var ia = readIndices(pr.indices); for (var k = 0; k < ia.length; k++) indices.push(base + ia[k]); }
-          else { for (var k2 = 0; k2 < pa.count; k2++) indices.push(base + k2); }
-        });
-      }
-      (nd.children || []).forEach(function (ch) { walk(ch, world); });
-    }
-    var I = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
-    var roots = [];
-    if (json.scenes && json.scenes.length) {
-      var sc = json.scenes[json.scene || 0] || json.scenes[0]; roots = sc.nodes || [];
-    } else {
-      var hasParent = {};
-      (json.nodes || []).forEach(function (nd) { (nd.children || []).forEach(function (c) { hasParent[c] = true; }); });
-      roots = (json.nodes || []).map(function (_, i) { return i; }).filter(function (i) { return !hasParent[i]; });
-    }
-    roots.forEach(function (ni) { walk(ni, I); });
-    return { pos: Float32Array.from(positions), idx: Int32Array.from(indices) };
-  }
-  function ai3dCompact(mesh, maxTris) {
-    var tris = Math.floor(mesh.idx.length / 3);
-    if (tris <= maxTris) return mesh;
-    var map = {}, pos = [], out = [], step = tris / maxTris, k = 0;
-    for (var n = 0; n < maxTris; n++) {
-      var t = Math.min(tris - 1, Math.floor(n * step));
-      for (var j = 0; j < 3; j++) {
-        var vi = mesh.idx[t * 3 + j], ni = map[vi];
-        if (ni === undefined) {
-          ni = pos.length / 3; map[vi] = ni;
-          pos.push(mesh.pos[vi * 3], mesh.pos[vi * 3 + 1], mesh.pos[vi * 3 + 2]);
-        }
-        out.push(ni);
-      }
-      k++;
-    }
-    return { pos: Float32Array.from(pos), idx: Int32Array.from(out) };
-  }
-  function ai3dParseModel(buf, filename) {
-    var ext = String(filename || '').split('.').pop().toLowerCase(), mesh, format;
-    if (ext === 'stl') { mesh = ai3dParseStl(buf); format = 'STL'; }
-    else if (ext === 'obj') { mesh = ai3dParseObj(new TextDecoder('utf-8').decode(buf)); format = 'OBJ'; }
-    else if (ext === 'glb') { mesh = ai3dParseGlb(buf); format = 'GLB'; }
-    else if (ext === 'step' || ext === 'stp') {
-      mesh = ai3dParseStep(new TextDecoder('utf-8').decode(buf)); format = 'STEP';
-      if (!mesh || !mesh.polylines || !mesh.polylines.length) throw new Error('В STEP не найдено геометрии рёбер');
-      return { mesh: mesh, format: format };
-    }
-    else throw new Error('Поддерживаются форматы STL, OBJ, GLB и STEP');
-    if (!mesh || !mesh.pos || !mesh.idx || mesh.idx.length < 3) throw new Error('В модели не найдено треугольников');
-    return { mesh: ai3dCompact(mesh, 90000), format: format };
-  }
-  function ai3dMeshBounds(pos) {
-    var mn = [Infinity, Infinity, Infinity], mx = [-Infinity, -Infinity, -Infinity];
-    for (var i = 0; i < pos.length; i += 3) {
-      for (var a = 0; a < 3; a++) { var v = pos[i + a]; if (v < mn[a]) mn[a] = v; if (v > mx[a]) mx[a] = v; }
-    }
-    return { mn: mn, mx: mx };
-  }
-  /* ===================== STEP (ISO 10303-21): рёбра, дуги, контуры ===================== */
-  function ai3dStepStatements(text) {
-    var t = String(text || '').replace(/\/\*[\s\S]*?\*\//g, '');
-    var stmts = [], cur = '', inStr = false;
-    for (var i = 0; i < t.length; i++) {
-      var ch = t.charAt(i);
-      if (ch === "'") { inStr = !inStr; cur += ch; }
-      else if (ch === ';' && !inStr) { stmts.push(cur.trim()); cur = ''; }
-      else cur += ch;
-    }
-    return stmts;
-  }
-  function ai3dNorm(v) {
-    var L = Math.sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]) || 1;
-    return [v[0] / L, v[1] / L, v[2] / L];
-  }
-  function ai3dCross(a, b) {
-    return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-  }
-  function ai3dStepArc(c, p1, p2) {
-    var ctr = c.center, xx = c.xAxis, yy = c.yAxis, r = c.r;
-    var d1 = [p1[0] - ctr[0], p1[1] - ctr[1], p1[2] - ctr[2]];
-    var d2 = [p2[0] - ctr[0], p2[1] - ctr[1], p2[2] - ctr[2]];
-    var a1 = Math.atan2(ai3dDot(d1, yy), ai3dDot(d1, xx));
-    var a2 = Math.atan2(ai3dDot(d2, yy), ai3dDot(d2, xx));
-    var chord = Math.sqrt(Math.pow(p1[0] - p2[0], 2) + Math.pow(p1[1] - p2[1], 2) + Math.pow(p1[2] - p2[2], 2));
-    var full = chord < Math.max(1e-5, r * 0.03);
-    var delta = a2 - a1;
-    while (delta <= -Math.PI) delta += 2 * Math.PI;
-    while (delta > Math.PI) delta -= 2 * Math.PI;
-    if (Math.abs(delta) < 1e-4) full = true;
-    if (full) delta = 2 * Math.PI;
-    var n = full ? 24 : Math.max(2, Math.ceil(Math.abs(delta) / (Math.PI / 12)));
-    var pts = [];
-    for (var i = 0; i <= n; i++) {
-      var ang = a1 + delta * i / n, ca = Math.cos(ang) * r, sa = Math.sin(ang) * r;
-      pts.push([ctr[0] + ca * xx[0] + sa * yy[0], ctr[1] + ca * xx[1] + sa * yy[1], ctr[2] + ca * xx[2] + sa * yy[2]]);
-    }
-    return pts;
-  }
-  function ai3dStepCirclePts(c) {
-    var pts = [], n = 32;
-    for (var i = 0; i <= n; i++) {
-      var ang = Math.PI * 2 * i / n, ca = Math.cos(ang) * c.r, sa = Math.sin(ang) * c.r;
-      pts.push([c.center[0] + ca * c.xAxis[0] + sa * c.yAxis[0], c.center[1] + ca * c.xAxis[1] + sa * c.yAxis[1], c.center[2] + ca * c.xAxis[2] + sa * c.yAxis[2]]);
-    }
-    return pts;
-  }
-  function ai3dParseStep(text) {
-    var stmts = ai3dStepStatements(text);
-    var pts = {}, dirs = {}, axisRaw = {}, circleRaw = {}, vpRaw = {}, ecRaw = {}, oeRaw = {}, loopRaw = {};
-    for (var si = 0; si < stmts.length; si++) {
-      var sm = /^#(\d+)\s*=\s*([\s\S]*)$/.exec(stmts[si]);
-      if (!sm) continue;
-      var id = +sm[1], b = sm[2].trim();
-      if (/^CARTESIAN_POINT\b/.test(b)) {
-        var pm = /CARTESIAN_POINT\s*\(\s*'[^']*'\s*,\s*\(([^()]*)\)\s*\)/.exec(b);
-        if (pm) { var pv = pm[1].split(',').map(Number); if (pv.length >= 3 && isFinite(pv[0]) && isFinite(pv[1]) && isFinite(pv[2])) pts[id] = [pv[0], pv[1], pv[2]]; }
-      } else if (/^DIRECTION\b/.test(b)) {
-        var dm = /DIRECTION\s*\(\s*'[^']*'\s*,\s*\(([^()]*)\)\s*\)/.exec(b);
-        if (dm) { var dv = dm[1].split(',').map(Number); if (dv.length >= 3 && isFinite(dv[0])) dirs[id] = [dv[0], dv[1], dv[2]]; }
-      } else if (/^AXIS2_PLACEMENT_3D\b/.test(b)) {
-        var am = /AXIS2_PLACEMENT_3D\s*\(\s*'[^']*'\s*,\s*#(\d+)\s*,\s*(?:#(\d+)|\$)\s*,\s*(?:#(\d+)|\$)\s*\)/.exec(b);
-        if (am) axisRaw[id] = { loc: +am[1], axis: am[2] ? +am[2] : 0, ref: am[3] ? +am[3] : 0 };
-      } else if (/^CIRCLE\b/.test(b)) {
-        var cm = /CIRCLE\s*\(\s*'[^']*'\s*,\s*#(\d+)\s*,\s*([-+0-9.eE]+)\s*\)/.exec(b);
-        if (cm) circleRaw[id] = { place: +cm[1], r: +cm[2] };
-      } else if (/^VERTEX_POINT\b/.test(b)) {
-        var vm = /VERTEX_POINT\s*\(\s*'[^']*'\s*,\s*#(\d+)\s*\)/.exec(b);
-        if (vm) vpRaw[id] = +vm[1];
-      } else if (/^EDGE_CURVE\b/.test(b)) {
-        var em = /EDGE_CURVE\s*\(\s*'[^']*'\s*,\s*#(\d+)\s*,\s*#(\d+)\s*,\s*#(\d+)\s*,\s*\.([TF])\./.exec(b);
-        if (em) ecRaw[id] = { v1: +em[1], v2: +em[2], curve: +em[3], same: em[4] === 'T' };
-      } else if (/^ORIENTED_EDGE\b/.test(b)) {
-        var om = /#(\d+)\s*,\s*\.([TF])\.\s*\)/.exec(b);
-        if (om) oeRaw[id] = +om[1];
-      } else if (/^EDGE_LOOP\b/.test(b)) {
-        var lm = /\(([^()]*)\)\s*\)/.exec(b);
-        if (lm) loopRaw[id] = (lm[1].match(/#\d+/g) || []).map(function (x) { return +x.slice(1); });
-      }
-    }
-    var vertexPt = {};
-    Object.keys(vpRaw).forEach(function (vid) { var p = pts[vpRaw[vid]]; if (p) vertexPt[vid] = p; });
-    var circles = {}, circleList = [];
-    Object.keys(circleRaw).forEach(function (cid) {
-      var c = circleRaw[cid], ax = axisRaw[c.place];
-      if (!ax || !pts[ax.loc]) return;
-      var center = pts[ax.loc];
-      var normal = ai3dNorm(dirs[ax.axis] || [0, 0, 1]);
-      var xr = dirs[ax.ref] || [1, 0, 0];
-      var dot = xr[0] * normal[0] + xr[1] * normal[1] + xr[2] * normal[2];
-      xr = ai3dNorm([xr[0] - normal[0] * dot, xr[1] - normal[1] * dot, xr[2] - normal[2] * dot]);
-      var yr = ai3dCross(normal, xr);
-      var ci = { center: center, axis: normal, xAxis: xr, yAxis: yr, r: Math.abs(c.r) };
-      circles[cid] = ci; circleList.push(ci);
-    });
-    var edgePts = {}, usedCurve = {};
-    Object.keys(ecRaw).forEach(function (eid) {
-      var e = ecRaw[eid], p1 = vertexPt[e.v1], p2 = vertexPt[e.v2];
-      if (!p1 || !p2) return;
-      var ci = circles[e.curve];
-      if (ci) { usedCurve[e.curve] = true; edgePts[eid] = ai3dStepArc(ci, p1, p2); }
-      else edgePts[eid] = [p1, p2];
-    });
-    Object.keys(circles).forEach(function (cid) {
-      if (usedCurve[cid]) return;
-      edgePts['c' + cid] = ai3dStepCirclePts(circles[cid]);
-    });
-    var polylines = [], flat = [], loops = [];
-    Object.keys(edgePts).forEach(function (k) {
-      var pl = edgePts[k];
-      if (!pl || pl.length < 2) return;
-      polylines.push(pl);
-      for (var i = 0; i < pl.length; i++) flat.push(pl[i][0], pl[i][1], pl[i][2]);
-    });
-    Object.keys(loopRaw).forEach(function (lid) {
-      var ol = loopRaw[lid], lp = [], ok = true;
-      for (var i = 0; i < ol.length; i++) {
-        var eid = oeRaw[ol[i]], ep = eid && edgePts[eid];
-        if (!ep) { ok = false; break; }
-        for (var j = 0; j < ep.length; j++) lp.push(ep[j]);
-      }
-      if (ok && lp.length >= 3) loops.push(lp);
-    });
-    if (!flat.length) throw new Error('В STEP не найдено геометрии рёбер');
-    return { kind: 'step', pos: Float32Array.from(flat), idx: null, polylines: polylines, loops: loops, circles: circleList };
-  }
-  /* Распиновка STEP по замкнутым контурам на ближней к камере стороне: работает и на переди, и на тыле */
-  function ai3dDetectPinsStepLoops(mesh, b, view) {
-    var ext = ai3dViewExtents(b, view), dMax = ext.dMax, dd = ext.dd, faceMin = Math.min(ext.du, ext.dv);
-    var R = view.right, U = view.up, D = view.dir;
-    var near = dd * 0.006, band = dd * 0.085, maxDim = faceMin * 0.24, minDim = faceMin * 0.018, maxAsp = 3.1;
-    var cands = [];
-    (mesh.loops || []).forEach(function (lp) {
-      var uMin = Infinity, uMax = -Infinity, vMin = Infinity, vMax = -Infinity, dMin = Infinity, dMaxL = -Infinity;
-      for (var i = 0; i < lp.length; i++) {
-        var p = lp[i];
-        var u = p[0] * R[0] + p[1] * R[1] + p[2] * R[2];
-        var v = p[0] * U[0] + p[1] * U[1] + p[2] * U[2];
-        var d = p[0] * D[0] + p[1] * D[1] + p[2] * D[2];
-        if (u < uMin) uMin = u; if (u > uMax) uMax = u;
-        if (v < vMin) vMin = v; if (v > vMax) vMax = v;
-        if (d < dMin) dMin = d; if (d > dMaxL) dMaxL = d;
-      }
-      if (dMaxL < dMax - near) return;
-      if (dMin < dMax - band) return;
-      var w = uMax - uMin, h = vMax - vMin, mx = Math.max(w, h), mn = Math.min(w, h);
-      if (mx > maxDim || mn < minDim) return;
-      if (mx / mn > maxAsp) return;
-      cands.push({ x: (uMin + uMax) / 2, y: (vMin + vMax) / 2, r: (w + h) / 4, w: w, h: h, x0: uMin, x1: uMax, y0: vMin, y1: vMax, cnt: lp.length });
-    });
-    /* у одного кармана бывает два контура (верхняя и нижняя ступень). Подбираем пары жадно по минимальному
-       вертикальному зазору: каждый контур может войти только в одну пару, поэтому соседние ряды не сливаются. */
-    var pairCands = [];
-    for (var i = 0; i < cands.length; i++) {
-      for (var j = i + 1; j < cands.length; j++) {
-        var ca = cands[i], cb = cands[j], avgH = (ca.h + cb.h) / 2, dyy = Math.abs(ca.y - cb.y), dxx = Math.abs(ca.x - cb.x);
-        if (avgH < faceMin * 0.16 && dxx < 0.45 * Math.min(ca.w, cb.w) && dyy < faceMin * 0.145 && dyy < 2.15 * avgH) {
-          pairCands.push({ i: i, j: j, dy: dyy });
-        }
-      }
-    }
-    pairCands.sort(function (a, b2) { return a.dy - b2.dy; });
-    var pairUsed = [], pairs = [];
-    for (var pi = 0; pi < pairCands.length; pi++) {
-      var pr = pairCands[pi];
-      if (pairUsed[pr.i] || pairUsed[pr.j]) continue;
-      pairUsed[pr.i] = pairUsed[pr.j] = true;
-      pairs.push(pr);
-    }
-    var merged = [];
-    for (var mi = 0; mi < cands.length; mi++) if (!pairUsed[mi]) merged.push({ x0: cands[mi].x0, x1: cands[mi].x1, y0: cands[mi].y0, y1: cands[mi].y1, cnt: cands[mi].cnt });
-    pairs.forEach(function (pr) {
-      var a = cands[pr.i], b2 = cands[pr.j];
-      merged.push({ x0: Math.min(a.x0, b2.x0), x1: Math.max(a.x1, b2.x1), y0: Math.min(a.y0, b2.y0), y1: Math.max(a.y1, b2.y1), cnt: a.cnt + b2.cnt });
-    });
-    merged = merged.map(function (c) {
-      var w = c.x1 - c.x0, h = c.y1 - c.y0;
-      return { x: (c.x0 + c.x1) / 2, y: (c.y0 + c.y1) / 2, r: (w + h) / 4, w: w, h: h, cnt: c.cnt, area: w * h };
-    });
-    /* отсеиваем мелкие технологические контуры (защёлки, крепёж) по медианным размерам */
-    if (merged.length > 4) {
-      var ws = merged.map(function (c) { return c.w; }).sort(function (a2, b4) { return a2 - b4; });
-      var ars = merged.map(function (c) { return c.area; }).sort(function (a2, b4) { return a2 - b4; });
-      var medW = ws[Math.floor(ws.length / 2)], medA = ars[Math.floor(ars.length / 2)];
-      merged = merged.filter(function (c) { return c.w >= medW * 0.62 && c.area >= medA * 0.18; });
-    }
-    merged.sort(function (a2, b4) { return b4.area - a2.area; });
-    var kept = [];
-    for (var k = 0; k < merged.length; k++) {
-      var c3 = merged[k], dup = false;
-      for (var k2 = 0; k2 < kept.length; k2++) {
-        if (Math.sqrt(Math.pow(c3.x - kept[k2].x, 2) + Math.pow(c3.y - kept[k2].y, 2)) < Math.max(c3.r, kept[k2].r) * 0.55) { dup = true; break; }
-      }
-      if (!dup) kept.push({ x: c3.x, y: c3.y, r: c3.r, w: c3.w, h: c3.h, cnt: c3.cnt });
-    }
-    return kept;
-  }
-  /* Запасной вариант для STEP: точные окружности, лежащие на выбранной стороне лицом к камере */
-  function ai3dDetectPinsStepCircles(mesh, b, view) {
-    var ext = ai3dViewExtents(b, view), faceMin = Math.min(ext.du, ext.dv);
-    var R = view.right, U = view.up, D = view.dir;
-    var cands = [];
-    (mesh.circles || []).forEach(function (c) {
-      var nd = Math.abs(c.axis[0] * D[0] + c.axis[1] * D[1] + c.axis[2] * D[2]);
-      if (nd < 0.92) return;
-      var dep = c.center[0] * D[0] + c.center[1] * D[1] + c.center[2] * D[2];
-      if (dep < ext.dMax - ext.dd * 0.05) return;
-      if (c.r < faceMin * 0.008 || c.r > faceMin * 0.18) return;
-      cands.push({ x: c.center[0] * R[0] + c.center[1] * R[1] + c.center[2] * R[2], y: c.center[0] * U[0] + c.center[1] * U[1] + c.center[2] * U[2], r: c.r, w: 2 * c.r, h: 2 * c.r, cnt: 8 });
-    });
-    cands.sort(function (a, b2) { return b2.r - a.r; });
-    var kept = [];
-    for (var i = 0; i < cands.length; i++) {
-      var c = cands[i], dup = false;
-      for (var j = 0; j < kept.length; j++) {
-        if (Math.sqrt(Math.pow(c.x - kept[j].x, 2) + Math.pow(c.y - kept[j].y, 2)) < Math.max(c.r, kept[j].r) * 0.9) { dup = true; break; }
-      }
-      if (!dup) kept.push(c);
-    }
-    if (kept.length > 4) {
-      var rs = kept.map(function (c) { return c.r; }).sort(function (a, b2) { return a - b2; });
-      var med = rs[Math.floor(rs.length / 2)];
-      kept = kept.filter(function (c) { return c.r >= med * 0.35; });
-    }
-    return kept;
-  }
-  /* Каркасный вид STEP: рёбра и дуги с глубинной градацией (без заливки граней) */
-  function ai3dRenderViewStep(mesh, b, view, W, H, margin, fast) {
-    var ext = ai3dViewExtents(b, view), map = ai3dProjectMap(ext, W, H, margin);
-    var cv = document.createElement('canvas'); cv.width = W; cv.height = H;
-    var ctx = cv.getContext('2d');
-    ctx.fillStyle = '#f1f5fa'; ctx.fillRect(0, 0, W, H);
-    ctx.strokeStyle = '#c7d3e0'; ctx.lineWidth = fast ? 1 : 2; ctx.strokeRect(1, 1, W - 2, H - 2);
-    var R = view.right, U = view.up, D = view.dir;
-    var segs = [];
-    (mesh.polylines || []).forEach(function (pl) {
-      for (var i = 0; i < pl.length - 1; i++) {
-        var a = pl[i], b2 = pl[i + 1];
-        var ax = map.offX + ((a[0] * R[0] + a[1] * R[1] + a[2] * R[2]) - ext.uMin) * map.sc;
-        var ay = map.offY + (ext.vMax - (a[0] * U[0] + a[1] * U[1] + a[2] * U[2])) * map.sc;
-        var bx = map.offX + ((b2[0] * R[0] + b2[1] * R[1] + b2[2] * R[2]) - ext.uMin) * map.sc;
-        var by = map.offY + (ext.vMax - (b2[0] * U[0] + b2[1] * U[1] + b2[2] * U[2])) * map.sc;
-        if (Math.abs(bx - ax) + Math.abs(by - ay) < 0.35) continue;
-        var dep = ((a[0] * D[0] + a[1] * D[1] + a[2] * D[2]) + (b2[0] * D[0] + b2[1] * D[1] + b2[2] * D[2])) / 2;
-        segs.push([dep, ax, ay, bx, by]);
-      }
-    });
-    segs.sort(function (a, b2) { return a[0] - b2[0]; });
-    ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-    var dd = ext.dd || 1;
-    for (var k = 0; k < segs.length; k++) {
-      var s = segs[k], t = Math.max(0, Math.min(1, (s[0] - ext.dMin) / dd));
-      var cr = Math.round(154 - 106 * t), cg = Math.round(169 - 104 * t), cb = Math.round(185 - 101 * t);
-      ctx.strokeStyle = 'rgba(' + cr + ',' + cg + ',' + cb + ',' + (0.42 + 0.52 * t).toFixed(2) + ')';
-      ctx.lineWidth = fast ? (0.8 + 0.3 * t) : (0.85 + 0.75 * t);
-      ctx.beginPath(); ctx.moveTo(s[1], s[2]); ctx.lineTo(s[3], s[4]); ctx.stroke();
-    }
-    try { return cv.toDataURL('image/jpeg', fast ? 0.82 : 0.88); } catch (e) { return cv.toDataURL('image/png'); }
-  }
-  function ai3dOrderPins(pins) {
-    if (!pins.length) return [];
-    var avgR = 0; pins.forEach(function (p) { avgR += p.r; }); avgR /= pins.length;
-    var rows = [];
-    /* нумеруем сверху вниз, слева направо: экранный «верх» — это большее значение v (y) */
-    pins.slice().sort(function (a, b) { return b.y - a.y; }).forEach(function (p) {
-      var row = null;
-      for (var i = 0; i < rows.length; i++) if (Math.abs(rows[i].y - p.y) < avgR * 0.8) { row = rows[i]; break; }
-      if (!row) { row = { y: p.y, items: [] }; rows.push(row); }
-      row.items.push(p); row.y = (row.y * (row.items.length - 1) + p.y) / row.items.length;
-    });
-    rows.sort(function (a, b) { return b.y - a.y; });
-    var out = [];
-    rows.forEach(function (r) { r.items.sort(function (a, b) { return a.x - b.x; }); r.items.forEach(function (p) { out.push(p); }); });
-    return out;
-  }
-  var AI3D_VIEWS = [
-    { id: 'front', label: 'Спереди', dir: [0, 0, 1], right: [1, 0, 0], up: [0, 1, 0] },
-    { id: 'back', label: 'Сзади (тыл)', dir: [0, 0, -1], right: [-1, 0, 0], up: [0, 1, 0] },
-    { id: 'right', label: 'Справа', dir: [1, 0, 0], right: [0, 0, -1], up: [0, 1, 0] },
-    { id: 'left', label: 'Слева', dir: [-1, 0, 0], right: [0, 0, 1], up: [0, 1, 0] },
-    { id: 'top', label: 'Сверху', dir: [0, 1, 0], right: [1, 0, 0], up: [0, 0, -1] },
-    { id: 'bottom', label: 'Снизу', dir: [0, -1, 0], right: [1, 0, 0], up: [0, 0, 1] }
+  var aiState = { spec: null, model: null, parsed: null, orient: { pin: 'auto', top: 'auto' }, thumbs: null, lastPrompt: '', editMode: false, pinDrag: null, busy: false, lastRaw: '' };
+
+  /* ===================== v1.18.0: реальный ИИ (OpenAI-совместимый API) ===================== */
+  var AI_PROVIDER_PRESETS = [
+    { id: 'openai', title: 'OpenAI', base: 'https://api.openai.com/v1', model: 'gpt-4o-mini' },
+    { id: 'deepseek', title: 'DeepSeek', base: 'https://api.deepseek.com/v1', model: 'deepseek-chat' },
+    { id: 'openrouter', title: 'OpenRouter', base: 'https://openrouter.ai/api/v1', model: 'openai/gpt-4o-mini' },
+    { id: 'groq', title: 'Groq', base: 'https://api.groq.com/openai/v1', model: 'llama-3.3-70b-versatile' },
+    { id: 'mistral', title: 'Mistral', base: 'https://api.mistral.ai/v1', model: 'mistral-small-latest' },
+    { id: 'gemini', title: 'Google Gemini', base: 'https://generativelanguage.googleapis.com/v1beta/openai', model: 'gemini-2.0-flash' },
+    { id: 'together', title: 'Together AI', base: 'https://api.together.xyz/v1', model: 'meta-llama/Llama-3.3-70B-Instruct-Turbo' },
+    { id: 'ollama', title: 'Ollama (локально)', base: 'http://localhost:11434/v1', model: 'llama3.1' },
+    { id: 'lmstudio', title: 'LM Studio (локально)', base: 'http://localhost:1234/v1', model: 'local-model' }
   ];
-  function ai3dViewById(id) {
-    for (var i = 0; i < AI3D_VIEWS.length; i++) if (AI3D_VIEWS[i].id === id) return AI3D_VIEWS[i];
+  function aiSettings() {
+    if (!appSettings.ai || typeof appSettings.ai !== 'object') appSettings.ai = { key: '', base: '', provider: '', model: '' };
+    return appSettings.ai;
+  }
+  function aiProviderPreset(providerId) {
+    var p = String(providerId || '').trim().toLowerCase();
+    if (!p) return null;
+    for (var i = 0; i < AI_PROVIDER_PRESETS.length; i++) if (AI_PROVIDER_PRESETS[i].id === p) return AI_PROVIDER_PRESETS[i];
     return null;
   }
-  function ai3dDot(p, v) { return p[0] * v[0] + p[1] * v[1] + p[2] * v[2]; }
-  function ai3dViewExtents(b, view) {
-    var uMin = Infinity, uMax = -Infinity, vMin = Infinity, vMax = -Infinity, dMin = Infinity, dMax = -Infinity;
-    for (var ix = 0; ix < 2; ix++) for (var iy = 0; iy < 2; iy++) for (var iz = 0; iz < 2; iz++) {
-      var p = [ix ? b.mx[0] : b.mn[0], iy ? b.mx[1] : b.mn[1], iz ? b.mx[2] : b.mn[2]];
-      var u = ai3dDot(p, view.right), v = ai3dDot(p, view.up), d = ai3dDot(p, view.dir);
-      if (u < uMin) uMin = u; if (u > uMax) uMax = u;
-      if (v < vMin) vMin = v; if (v > vMax) vMax = v;
-      if (d < dMin) dMin = d; if (d > dMax) dMax = d;
-    }
-    return { uMin: uMin, uMax: uMax, vMin: vMin, vMax: vMax, dMin: dMin, dMax: dMax, du: uMax - uMin || 1, dv: vMax - vMin || 1, dd: dMax - dMin || 1 };
+  function aiEndpointUrl(base) {
+    var b = String(base || '').trim().replace(/\/+$/, '');
+    if (!b) return '';
+    if (/\/chat\/completions$/i.test(b)) return b;
+    return b + '/chat/completions';
   }
-  function ai3dProjectMap(ext, W, H, margin) {
-    var sc = Math.min((W - 2 * margin) / ext.du, (H - 2 * margin) / ext.dv);
-    return { sc: sc, offX: (W - ext.du * sc) / 2, offY: (H - ext.dv * sc) / 2 };
+  function aiPersist() { try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(appSettings)); } catch (e) { } }
+  function aiStatusText(cfg) {
+    if (!String(cfg.key || '').trim() && !String(cfg.base || '').trim()) return 'ИИ не настроен — укажите API-ключ и Базовый URL в «Настройках» → «ИИ-помощник (API)».';
+    if (!String(cfg.key || '').trim()) return 'Не указан API-ключ — «Настройки» → «ИИ-помощник (API)».';
+    if (!String(cfg.base || '').trim()) return 'Не указан Базовый URL — «Настройки» → «ИИ-помощник (API)».';
+    return 'ИИ: ' + (cfg.model || 'модель по умолчанию') + ' · ' + aiEndpointUrl(cfg.base) + (cfg.provider ? (' · поставщик: ' + cfg.provider) : '');
   }
-  /* Основной детектор: карта глубины выбранного вида. Карманы гнёзд — углубления относительно лицевой плоскости;
-     работает и для круглых, и для прямоугольных гнёзд. */
-  function ai3dDetectPinsDepth(mesh, b, view) {
-    var ext = ai3dViewExtents(b, view);
-    var Wd = 240, Hd = Math.max(80, Math.min(260, Math.round(Wd * ext.dv / Math.max(ext.du, 1e-6))));
-    var map = ai3dProjectMap(ext, Wd, Hd, 5);
-    var depth = new Float32Array(Wd * Hd);
-    for (var di = 0; di < depth.length; di++) depth[di] = -1e30;
-    var pos = mesh.pos, idx = mesh.idx, T = Math.floor(idx.length / 3);
-    var R = view.right, U = view.up, D = view.dir;
-    var step = Math.max(1, Math.ceil(T / 30000));
-    for (var t = 0; t < T; t += step) {
-      var i0 = idx[t * 3], i1 = idx[t * 3 + 1], i2 = idx[t * 3 + 2];
-      var ax = pos[i0 * 3], ay = pos[i0 * 3 + 1], az = pos[i0 * 3 + 2];
-      var bx = pos[i1 * 3], by = pos[i1 * 3 + 1], bz = pos[i1 * 3 + 2];
-      var cx = pos[i2 * 3], cy = pos[i2 * 3 + 1], cz = pos[i2 * 3 + 2];
-      var x0 = map.offX + (ax * R[0] + ay * R[1] + az * R[2] - ext.uMin) * map.sc;
-      var y0 = map.offY + (ext.vMax - (ax * U[0] + ay * U[1] + az * U[2])) * map.sc;
-      var x1 = map.offX + (bx * R[0] + by * R[1] + bz * R[2] - ext.uMin) * map.sc;
-      var y1 = map.offY + (ext.vMax - (bx * U[0] + by * U[1] + bz * U[2])) * map.sc;
-      var x2 = map.offX + (cx * R[0] + cy * R[1] + cz * R[2] - ext.uMin) * map.sc;
-      var y2 = map.offY + (ext.vMax - (cx * U[0] + cy * U[1] + cz * U[2])) * map.sc;
-      var z0 = ax * D[0] + ay * D[1] + az * D[2], z1 = bx * D[0] + by * D[1] + bz * D[2], z2 = cx * D[0] + cy * D[1] + cz * D[2];
-      var minx = Math.max(0, Math.floor(Math.min(x0, x1, x2))), maxx = Math.min(Wd - 1, Math.ceil(Math.max(x0, x1, x2)));
-      var miny = Math.max(0, Math.floor(Math.min(y0, y1, y2))), maxy = Math.min(Hd - 1, Math.ceil(Math.max(y0, y1, y2)));
-      if (maxx < minx || maxy < miny) continue;
-      var den = (y1 - y2) * (x0 - x2) + (x2 - x1) * (y0 - y2);
-      if (Math.abs(den) < 1e-9) continue;
-      for (var yy = miny; yy <= maxy; yy++) {
-        var py = yy + 0.5;
-        for (var xx = minx; xx <= maxx; xx++) {
-          var px = xx + 0.5;
-          var a = ((y1 - y2) * (px - x2) + (x2 - x1) * (py - y2)) / den;
-          var b2 = ((y2 - y0) * (px - x2) + (x0 - x2) * (py - y2)) / den;
-          var c2 = 1 - a - b2;
-          if (a < -0.001 || b2 < -0.001 || c2 < -0.001) continue;
-          var z = a * z0 + b2 * z1 + c2 * z2;
-          var dk = yy * Wd + xx;
-          if (z > depth[dk]) depth[dk] = z;
-        }
+  function aiUpdateFootNote() {
+    var cfg = aiSettings();
+    var el = document.getElementById('aiFootNote');
+    if (el) el.textContent = aiStatusText(cfg);
+    var st = document.getElementById('stAiStatus');
+    if (st && !st.dataset.msg) { st.textContent = aiStatusText(cfg); st.style.color = ''; }
+  }
+  function aiSystemPrompt() {
+    var comps = 0, wires = 0, bundles = 0;
+    try { comps = (project.components || []).length; wires = (project.wires || []).length; bundles = (SW.harness && SW.harness().list ? SW.harness().list.length : 0); } catch (e) { }
+    return [
+      'Ты — ИИ-помощник в приложении SportWire Studio (редактор автомобильных электропроводок).',
+      'Когда пользователь описывает электрический разъём, модуль или устройство — верни ТОЛЬКО JSON-объект спецификации компонента, без пояснений и без markdown-разметки.',
+      'Формат JSON: {"id":"латиницей","name":"Название компонента","prefix":"X","cat":"Соединитель","rows":2,"cols":4,"pins":[{"id":"1","label":"1","name":"Питание +12В","color":"#c62828","note":"","role":"power"}]}',
+      'Правила: id — латиница/цифры/подчёркивания; prefix — короткий префикс обозначения на схеме (1–4 латинских символа); cat — одна из категорий: «Соединитель», «Питание», «Коммутация», «Управление», «Исполнители», «Датчики», «Пассивные элементы», «Пользовательские»; rows × cols — сетка для контактов (rows*cols >= pins.length); pins — массив контактов: id, label (короткое обозначение), name (описание/цепь), color (hex-цвет провода), note (примечание или ""), role ("power", "ground" или "signal").',
+      'Если в описании указаны номера контактов и их назначения/цвета — перенеси их точно. Цвета: красный #c62828, чёрный #1c1f24, жёлтый #e8b400, зелёный #2e7d32, синий #1565c0, розовый #e05a8a, оранжевый #ef6c00, серый #8e8e8e, фиолетовый #6a1b9a, голубой #2f6fb0.',
+      'Если пользователь задаёт обычный вопрос (не про создание компонента) — ответь кратко и по делу обычным текстом, без JSON.',
+      'Сейчас в открытом проекте: компонентов ' + comps + ', проводов ' + wires + ', жгутов ' + bundles + '.',
+      'Отвечай на языке пользователя.'
+    ].join('\n');
+  }
+  function aiApiRequest(messages, opts) {
+    var cfg = aiSettings();
+    var key = String(cfg.key || '').trim();
+    var base = String(cfg.base || '').trim();
+    if (!key) return Promise.reject(new Error('Не указан API-ключ. Откройте «Настройки» → «ИИ-помощник (API)» и введите ключ.'));
+    if (!base) return Promise.reject(new Error('Не указан Базовый URL. Откройте «Настройки» → «ИИ-помощник (API)».'));
+    var url = aiEndpointUrl(base);
+    if (!/^https?:\/\//i.test(url)) return Promise.reject(new Error('Базовый URL должен начинаться с http:// или https://'));
+    var model = String(cfg.model || '').trim() || 'gpt-4o-mini';
+    var provider = String(cfg.provider || '').trim();
+    var body = { model: model, messages: messages, temperature: (opts && opts.temperature != null) ? opts.temperature : 0.2, stream: false };
+    if (opts && opts.max_tokens) body.max_tokens = opts.max_tokens;
+    var headers = { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + key };
+    if (provider) headers['X-Provider-Id'] = provider;
+    if (provider.toLowerCase() === 'openrouter') { headers['HTTP-Referer'] = 'https://sportwire.local'; headers['X-Title'] = 'SportWire Studio'; }
+    var payload = JSON.stringify(body);
+    function parseResp(status, text) {
+      var j = null;
+      try { j = JSON.parse(text); } catch (e) { }
+      if (status < 200 || status >= 300) {
+        var em = '';
+        if (j && j.error) em = (typeof j.error === 'string') ? j.error : (j.error.message || JSON.stringify(j.error));
+        if (!em) em = String(text || '').slice(0, 400);
+        throw new Error('Ошибка API (' + status + '): ' + em);
       }
+      if (!j) throw new Error('Ответ API — не JSON: ' + String(text || '').slice(0, 300));
+      if (j.error) throw new Error('Ошибка API: ' + (j.error.message || JSON.stringify(j.error)));
+      return j;
     }
-    var dMax = -1e30;
-    for (var d2 = 0; d2 < depth.length; d2++) if (depth[d2] > dMax) dMax = depth[d2];
-    if (dMax < -1e29) return [];
-    var holeDepth = Math.max(ext.dd * 0.022, 0.25);
-    var mask = new Uint8Array(Wd * Hd);
-    for (var mi = 0; mi < depth.length; mi++) if (depth[mi] < dMax - holeDepth && depth[mi] > dMax - ext.dd * 0.5) mask[mi] = 1;
-    var vis = new Uint8Array(Wd * Hd), comps = [];
-    for (var sy = 0; sy < Hd; sy++) for (var sx = 0; sx < Wd; sx++) {
-      var si = sy * Wd + sx;
-      if (!mask[si] || vis[si]) continue;
-      var stack = [si]; vis[si] = 1; var area = 0, xmin = Wd, xmax = -1, ymin = Hd, ymax = -1;
-      while (stack.length) {
-        var ci = stack.pop(); var cyy = Math.floor(ci / Wd), cxx = ci - cyy * Wd;
-        area++; if (cxx < xmin) xmin = cxx; if (cxx > xmax) xmax = cxx; if (cyy < ymin) ymin = cyy; if (cyy > ymax) ymax = cyy;
-        if (cxx > 0) { var n1 = ci - 1; if (mask[n1] && !vis[n1]) { vis[n1] = 1; stack.push(n1); } }
-        if (cxx < Wd - 1) { var n2 = ci + 1; if (mask[n2] && !vis[n2]) { vis[n2] = 1; stack.push(n2); } }
-        if (cyy > 0) { var n3 = ci - Wd; if (mask[n3] && !vis[n3]) { vis[n3] = 1; stack.push(n3); } }
-        if (cyy < Hd - 1) { var n4 = ci + Wd; if (mask[n4] && !vis[n4]) { vis[n4] = 1; stack.push(n4); } }
-      }
-      if (area >= 6) comps.push({ x0: xmin, x1: xmax, y0: ymin, y1: ymax, area: area });
-    }
-    var minFace = Math.min(Wd, Hd), pre = [];
-    comps.forEach(function (c) {
-      var w = c.x1 - c.x0 + 1, h = c.y1 - c.y0 + 1, mx = Math.max(w, h), mn = Math.min(w, h);
-      if (mx > minFace * 0.28 || mn < mx * 0.32) return;
-      pre.push(c);
-    });
-    /* попарное объединение (без цепочки): дно кармана + нижний уступ */
-    var par = []; for (var pi = 0; pi < pre.length; pi++) par.push(pi);
-    var findP = function (a) { while (par[a] !== a) { par[a] = par[par[a]]; a = par[a]; } return a; };
-    for (var i = 0; i < pre.length; i++) {
-      var a = pre[i], aw = a.x1 - a.x0 + 1, ah = a.y1 - a.y0 + 1, acx = (a.x0 + a.x1) / 2, acy = (a.y0 + a.y1) / 2;
-      for (var j = i + 1; j < pre.length; j++) {
-        var b3 = pre[j], bw = b3.x1 - b3.x0 + 1, bh = b3.y1 - b3.y0 + 1, bcx = (b3.x0 + b3.x1) / 2, bcy = (b3.y0 + b3.y1) / 2;
-        if (Math.abs(acx - bcx) < 0.4 * Math.min(aw, bw) && Math.abs(acy - bcy) < 1.9 * (ah + bh) / 2) {
-          var ra = findP(i), rb = findP(j); if (ra !== rb) par[rb] = ra;
-        }
-      }
-    }
-    var groups = {};
-    for (var gi = 0; gi < pre.length; gi++) { var rt = findP(gi); if (!groups[rt]) groups[rt] = []; groups[rt].push(pre[gi]); }
-    var cand = [];
-    Object.keys(groups).forEach(function (key) {
-      var g = groups[key], x0 = Wd, x1 = -1, y0 = Hd, y1 = -1, ar = 0;
-      g.forEach(function (c) { if (c.x0 < x0) x0 = c.x0; if (c.x1 > x1) x1 = c.x1; if (c.y0 < y0) y0 = c.y0; if (c.y1 > y1) y1 = c.y1; ar += c.area; });
-      var w = x1 - x0 + 1, h = y1 - y0 + 1, mx = Math.max(w, h), mn = Math.min(w, h);
-      if (mx > minFace * 0.3 || mn < mx * 0.32 || ar < 10) return;
-      cand.push({ x0: x0, x1: x1, y0: y0, y1: y1, area: ar });
-    });
-    /* отбрасываем мелкие одиночные отверстия (крепёж, технологические окна) */
-    if (cand.length > 3) {
-      var areas = cand.map(function (c) { return c.area; }).sort(function (a2, b4) { return a2 - b4; });
-      var med = areas[Math.floor(areas.length / 2)];
-      cand = cand.filter(function (c) { return c.area >= med * 0.35; });
-    }
-    var out = [];
-    cand.forEach(function (c) {
-      var cxp = (c.x0 + c.x1) / 2, cyp = (c.y0 + c.y1) / 2, w = c.x1 - c.x0 + 1, h = c.y1 - c.y0 + 1;
-      out.push({
-        x: ext.uMin + (cxp - map.offX) / map.sc,
-        y: ext.vMax - (cyp - map.offY) / map.sc,
-        r: ((w + h) / 4) / map.sc,
-        w: w / map.sc, h: h / map.sc,
-        cnt: c.area
-      });
-    });
-    return out;
-  }
-  function ai3dDetectPins(mesh, b, view) {
-    var ext = ai3dViewExtents(b, view);
-    if (mesh.kind === 'step') {
-      var lpins = ai3dDetectPinsStepLoops(mesh, b, view);
-      var pinsS = lpins;
-      if (pinsS.length < 4) {
-        var cpins = ai3dDetectPinsStepCircles(mesh, b, view);
-        if (cpins.length > pinsS.length) pinsS = cpins;
-      }
-      if (pinsS.length < 4) {
-        var rpinsS = ai3dDetectPinsRing(mesh, b, view);
-        if (rpinsS.length > pinsS.length) pinsS = rpinsS;
-      }
-      return { pins: pinsS, ext: ext, method: 'step' };
-    }
-    var dpins = ai3dDetectPinsDepth(mesh, b, view);
-    var rpins = [];
-    if (dpins.length < 4) rpins = ai3dDetectPinsRing(mesh, b, view);
-    var pins = rpins.length > dpins.length ? rpins : dpins;
-    return { pins: pins, ext: ext, method: rpins.length > dpins.length ? 'ring' : 'depth' };
-  }
-  /* Запасной детектор: кольца вершин на ближней к камере стороне (простые модели с круглыми гнёздами) */
-  function ai3dDetectPinsRing(mesh, b, view) {
-    var pos = mesh.pos, n = Math.floor(pos.length / 3);
-    var ext = ai3dViewExtents(b, view), faceMin = Math.min(ext.du, ext.dv);
-    var tol = Math.max(ext.du, ext.dv) * 0.021, slab = ext.dd * 0.05 || 0.1;
-    var pts = [];
-    for (var i = 0; i < n; i++) {
-      var x = pos[i * 3], y = pos[i * 3 + 1], z = pos[i * 3 + 2];
-      var d = x * view.dir[0] + y * view.dir[1] + z * view.dir[2];
-      if (d < ext.dMax - slab) continue;
-      pts.push([x * view.right[0] + y * view.right[1] + z * view.right[2], x * view.up[0] + y * view.up[1] + z * view.up[2]]);
-    }
-    if (pts.length < 3) return { pins: [], ext: ext };
-    if (pts.length > 12000) {
-      var st = pts.length / 12000, sub = [];
-      for (var s = 0; s < 12000; s++) sub.push(pts[Math.floor(s * st)]);
-      pts = sub;
-    }
-    var m = pts.length, parent = new Int32Array(m);
-    for (var q = 0; q < m; q++) parent[q] = q;
-    var findRoot = function (a) { while (parent[a] !== a) { parent[a] = parent[parent[a]]; a = parent[a]; } return a; };
-    var grid = new Map(), cell = tol;
-    for (var ii = 0; ii < m; ii++) {
-      var px = pts[ii][0], py = pts[ii][1], gx = Math.floor(px / cell), gy = Math.floor(py / cell);
-      for (var dx = -1; dx <= 1; dx++) for (var dy = -1; dy <= 1; dy++) {
-        var arr = grid.get((gx + dx) + ',' + (gy + dy)); if (!arr) continue;
-        for (var jj = 0; jj < arr.length; jj++) {
-          var j = arr[jj], ddx = px - pts[j][0], ddy = py - pts[j][1];
-          if (ddx * ddx + ddy * ddy <= tol * tol) {
-            var ra = findRoot(ii), rb = findRoot(j); if (ra !== rb) parent[rb] = ra;
-          }
-        }
-      }
-      var kk = gx + ',' + gy; if (!grid.has(kk)) grid.set(kk, []); grid.get(kk).push(ii);
-    }
-    var comps = {};
-    for (var ci = 0; ci < m; ci++) {
-      var rt = findRoot(ci), c = comps[rt];
-      if (!c) c = comps[rt] = { minx: Infinity, maxx: -Infinity, miny: Infinity, maxy: -Infinity, items: [] };
-      var cx0 = pts[ci][0], cy0 = pts[ci][1];
-      if (cx0 < c.minx) c.minx = cx0; if (cx0 > c.maxx) c.maxx = cx0;
-      if (cy0 < c.miny) c.miny = cy0; if (cy0 > c.maxy) c.maxy = cy0;
-      c.items.push(ci);
-    }
-    var cands = [];
-    Object.keys(comps).forEach(function (key) {
-      var c = comps[key], cnt = c.items.length; if (cnt < 5) return;
-      var w = c.maxx - c.minx, h = c.maxy - c.miny, maxd = Math.max(w, h), mind = Math.min(w, h);
-      if (maxd > faceMin * 0.34 || maxd < faceMin * 0.012) return;
-      if (mind < maxd * 0.45) return;
-      var ccx = (c.minx + c.maxx) / 2, ccy = (c.miny + c.maxy) / 2, rad = (w + h) / 4;
-      var seg = [], used = 0;
-      for (var si = 0; si < 12; si++) seg[si] = false;
-      for (var jj2 = 0; jj2 < c.items.length; jj2++) {
-        var pt = pts[c.items[jj2]], ang = Math.atan2(pt[1] - ccy, pt[0] - ccx);
-        var bi = Math.floor((ang + Math.PI) / (2 * Math.PI) * 12) % 12;
-        if (!seg[bi]) { seg[bi] = true; used++; }
-      }
-      if (used < 7) return;
-      cands.push({ x: ccx, y: ccy, r: rad, cnt: cnt });
-    });
-    cands.sort(function (a, b2) { return b2.cnt - a.cnt; });
-    var kept = [];
-    for (var c2 = 0; c2 < cands.length; c2++) {
-      var cc = cands[c2], dup = false;
-      for (var k2 = 0; k2 < kept.length; k2++) {
-        var dd = Math.sqrt(Math.pow(cc.x - kept[k2].x, 2) + Math.pow(cc.y - kept[k2].y, 2));
-        if (dd < Math.max(cc.r, kept[k2].r) * 1.05) { dup = true; break; }
-      }
-      if (!dup) kept.push(cc);
-    }
-    return { pins: kept, ext: ext };
-  }
-  /* Ортогональная проекция меша с выбранного направления; fast — для миниатюр */
-  function ai3dRenderView(mesh, b, view, W, H, margin, fast) {
-    if (mesh.kind === 'step') return ai3dRenderViewStep(mesh, b, view, W, H, margin, fast);
-    var pos = mesh.pos, idx = mesh.idx;
-    var ext = ai3dViewExtents(b, view), map = ai3dProjectMap(ext, W, H, margin);
-    var cv = document.createElement('canvas'); cv.width = W; cv.height = H;
-    var ctx = cv.getContext('2d');
-    ctx.fillStyle = '#f1f5fa'; ctx.fillRect(0, 0, W, H);
-    ctx.strokeStyle = '#c7d3e0'; ctx.lineWidth = fast ? 1 : 2; ctx.strokeRect(1, 1, W - 2, H - 2);
-    var T = Math.floor(idx.length / 3), limit = fast ? 16000 : 65000, step = Math.max(1, Math.ceil(T / limit)), items = [];
-    var R = view.right, U = view.up, D = view.dir;
-    for (var t = 0; t < T; t += step) {
-      var i0 = idx[t * 3], i1 = idx[t * 3 + 1], i2 = idx[t * 3 + 2];
-      var ax = pos[i0 * 3], ay = pos[i0 * 3 + 1], az = pos[i0 * 3 + 2];
-      var bx = pos[i1 * 3], by = pos[i1 * 3 + 1], bz = pos[i1 * 3 + 2];
-      var cx = pos[i2 * 3], cy = pos[i2 * 3 + 1], cz = pos[i2 * 3 + 2];
-      var e1x = bx - ax, e1y = by - ay, e1z = bz - az;
-      var e2x = cx - ax, e2y = cy - ay, e2z = cz - az;
-      var nx = e1y * e2z - e1z * e2y, ny = e1z * e2x - e1x * e2z, nz = e1x * e2y - e1y * e2x;
-      var nl = Math.sqrt(nx * nx + ny * ny + nz * nz); if (nl < 1e-12) continue;
-      nx /= nl; ny /= nl; nz /= nl;
-      var nu = nx * R[0] + ny * R[1] + nz * R[2];
-      var nv = nx * U[0] + ny * U[1] + nz * U[2];
-      var nd = nx * D[0] + ny * D[1] + nz * D[2];
-      var lum = Math.abs(nu * 0.34 + nv * 0.48 + nd * 0.81);
-      var bri = 0.42 + 0.58 * lum;
-      var u0 = ax * R[0] + ay * R[1] + az * R[2], v0 = ax * U[0] + ay * U[1] + az * U[2];
-      var u1 = bx * R[0] + by * R[1] + bz * R[2], v1 = bx * U[0] + by * U[1] + bz * U[2];
-      var u2 = cx * R[0] + cy * R[1] + cz * R[2], v2 = cx * U[0] + cy * U[1] + cz * U[2];
-      var sx0 = map.offX + (u0 - ext.uMin) * map.sc, sy0 = map.offY + (ext.vMax - v0) * map.sc;
-      var sx1 = map.offX + (u1 - ext.uMin) * map.sc, sy1 = map.offY + (ext.vMax - v1) * map.sc;
-      var sx2 = map.offX + (u2 - ext.uMin) * map.sc, sy2 = map.offY + (ext.vMax - v2) * map.sc;
-      if (Math.abs((sx1 - sx0) * (sy2 - sy0) - (sy1 - sy0) * (sx2 - sx0)) < 0.35) continue;
-      var dep = (ax * D[0] + ay * D[1] + az * D[2] + bx * D[0] + by * D[1] + bz * D[2] + cx * D[0] + cy * D[1] + cz * D[2]) / 3;
-      items.push([dep, sx0, sy0, sx1, sy1, sx2, sy2, bri]);
-    }
-    items.sort(function (a, b2) { return a[0] - b2[0]; });
-    ctx.lineJoin = 'round';
-    var doStroke = !fast && items.length < 45000;
-    for (var k = 0; k < items.length; k++) {
-      var it = items[k], br = it[7];
-      ctx.fillStyle = 'rgb(' + Math.round(72 + 118 * br) + ',' + Math.round(90 + 122 * br) + ',' + Math.round(108 + 128 * br) + ')';
-      ctx.beginPath(); ctx.moveTo(it[1], it[2]); ctx.lineTo(it[3], it[4]); ctx.lineTo(it[5], it[6]); ctx.closePath(); ctx.fill();
-      if (doStroke) { ctx.strokeStyle = 'rgba(22,38,54,0.22)'; ctx.lineWidth = 0.65; ctx.stroke(); }
-    }
-    try { return cv.toDataURL('image/jpeg', fast ? 0.82 : 0.88); } catch (e) { return cv.toDataURL('image/png'); }
-  }
-  /* ===================== векторные контуры разъёма (без растровых изображений) ===================== */
-  function ai3dLoopToPath(pts) {
-    if (!pts || pts.length < 3) return '';
-    var s = 'M' + round1(pts[0][0]) + ' ' + round1(pts[0][1]);
-    for (var i = 1; i < pts.length; i++) s += 'L' + round1(pts[i][0]) + ' ' + round1(pts[i][1]);
-    return s + 'Z';
-  }
-  function ai3dSimplifyLoop(pts, minDist) {
-    if (!pts || pts.length <= 4) return pts || [];
-    var out = [pts[0]], lx = pts[0][0], ly = pts[0][1], d2 = minDist * minDist;
-    for (var i = 1; i < pts.length; i++) {
-      var dx = pts[i][0] - lx, dy = pts[i][1] - ly;
-      if (dx * dx + dy * dy >= d2) { out.push(pts[i]); lx = pts[i][0]; ly = pts[i][1]; }
-    }
-    if (out.length > 2) {
-      var fx = out[0][0], fy = out[0][1], ex = out[out.length - 1][0], ey = out[out.length - 1][1];
-      if ((fx - ex) * (fx - ex) + (fy - ey) * (fy - ey) < d2 * 0.4) out.pop();
-    }
-    return out;
-  }
-  /* Марширующие квадраты: границы бинарной маски → замкнутые контуры в пикселях сетки */
-  function ai3dTraceMask(mask, W, H) {
-    var segs = [];
-    function add(x1, y1, x2, y2) { segs.push([x1, y1, x2, y2]); }
-    for (var y = 0; y < H - 1; y++) for (var x = 0; x < W - 1; x++) {
-      var a = mask[y * W + x] ? 1 : 0, b = mask[y * W + x + 1] ? 2 : 0, c = mask[(y + 1) * W + x + 1] ? 4 : 0, d = mask[(y + 1) * W + x] ? 8 : 0;
-      var idx = a | b | c | d; if (!idx || idx === 15) continue;
-      var tx = x + 0.5, ty = y, rx = x + 1, ry = y + 0.5, bx = x + 0.5, by = y + 1, lx = x, ly = y + 0.5;
-      if (idx === 1) add(lx, ly, tx, ty);
-      else if (idx === 2) add(tx, ty, rx, ry);
-      else if (idx === 3) add(lx, ly, rx, ry);
-      else if (idx === 4) add(rx, ry, bx, by);
-      else if (idx === 5) { add(lx, ly, tx, ty); add(rx, ry, bx, by); }
-      else if (idx === 6) add(tx, ty, bx, by);
-      else if (idx === 7) add(lx, ly, bx, by);
-      else if (idx === 8) add(bx, by, lx, ly);
-      else if (idx === 9) add(tx, ty, bx, by);
-      else if (idx === 10) { add(tx, ty, rx, ry); add(bx, by, lx, ly); }
-      else if (idx === 11) add(rx, ry, bx, by);
-      else if (idx === 12) add(rx, ry, lx, ly);
-      else if (idx === 13) add(tx, ty, rx, ry);
-      else if (idx === 14) add(lx, ly, tx, ty);
-    }
-    function key(x, y) { return Math.round(x * 2) + ',' + Math.round(y * 2); }
-    var adj = {};
-    segs.forEach(function (s, i) {
-      var k1 = key(s[0], s[1]), k2 = key(s[2], s[3]);
-      (adj[k1] = adj[k1] || []).push(i);
-      (adj[k2] = adj[k2] || []).push(i);
-    });
-    var used = new Uint8Array(segs.length), loops = [];
-    for (var i = 0; i < segs.length; i++) {
-      if (used[i]) continue;
-      used[i] = 1;
-      var s0 = segs[i], pts = [[s0[0], s0[1]], [s0[2], s0[3]]];
-      var startK = key(s0[0], s0[1]), endK = key(s0[2], s0[3]), guard = 0;
-      while (endK !== startK && guard++ < segs.length * 2) {
-        var list = adj[endK] || [], nxt = -1;
-        for (var j = 0; j < list.length; j++) if (!used[list[j]]) { nxt = list[j]; break; }
-        if (nxt < 0) break;
-        used[nxt] = 1;
-        var sn = segs[nxt], k1 = key(sn[0], sn[1]), k2 = key(sn[2], sn[3]);
-        if (k1 === endK) { pts.push([sn[2], sn[3]]); endK = k2; }
-        else { pts.push([sn[0], sn[1]]); endK = k1; }
-      }
-      if (pts.length >= 4) loops.push(pts);
-    }
-    return loops;
-  }
-  function ai3dDepthGrid(mesh, b, view, Wg, Hg, margin) {
-    var ext = ai3dViewExtents(b, view), map = ai3dProjectMap(ext, Wg, Hg, margin);
-    var depth = new Float32Array(Wg * Hg);
-    for (var di = 0; di < depth.length; di++) depth[di] = -1e30;
-    var pos = mesh.pos, idx = mesh.idx;
-    if (!idx) return { depth: depth, W: Wg, H: Hg, ext: ext, map: map };
-    var T = Math.floor(idx.length / 3), step = Math.max(1, Math.ceil(T / 26000));
-    var R = view.right, U = view.up, D = view.dir;
-    for (var t = 0; t < T; t += step) {
-      var i0 = idx[t * 3], i1 = idx[t * 3 + 1], i2 = idx[t * 3 + 2];
-      var ax = pos[i0 * 3], ay = pos[i0 * 3 + 1], az = pos[i0 * 3 + 2];
-      var bx = pos[i1 * 3], by = pos[i1 * 3 + 1], bz = pos[i1 * 3 + 2];
-      var cx = pos[i2 * 3], cy = pos[i2 * 3 + 1], cz = pos[i2 * 3 + 2];
-      var x0 = map.offX + (ax * R[0] + ay * R[1] + az * R[2] - ext.uMin) * map.sc;
-      var y0 = map.offY + (ext.vMax - (ax * U[0] + ay * U[1] + az * U[2])) * map.sc;
-      var x1 = map.offX + (bx * R[0] + by * R[1] + bz * R[2] - ext.uMin) * map.sc;
-      var y1 = map.offY + (ext.vMax - (bx * U[0] + by * U[1] + bz * U[2])) * map.sc;
-      var x2 = map.offX + (cx * R[0] + cy * R[1] + cz * R[2] - ext.uMin) * map.sc;
-      var y2 = map.offY + (ext.vMax - (cx * U[0] + cy * U[1] + cz * U[2])) * map.sc;
-      var z0 = ax * D[0] + ay * D[1] + az * D[2], z1 = bx * D[0] + by * D[1] + bz * D[2], z2 = cx * D[0] + cy * D[1] + cz * D[2];
-      var minx = Math.max(0, Math.floor(Math.min(x0, x1, x2))), maxx = Math.min(Wg - 1, Math.ceil(Math.max(x0, x1, x2)));
-      var miny = Math.max(0, Math.floor(Math.min(y0, y1, y2))), maxy = Math.min(Hg - 1, Math.ceil(Math.max(y0, y1, y2)));
-      if (maxx < minx || maxy < miny) continue;
-      var den = (y1 - y2) * (x0 - x2) + (x2 - x1) * (y0 - y2);
-      if (Math.abs(den) < 1e-9) continue;
-      for (var yy = miny; yy <= maxy; yy++) {
-        var py = yy + 0.5;
-        for (var xx = minx; xx <= maxx; xx++) {
-          var px = xx + 0.5;
-          var a = ((y1 - y2) * (px - x2) + (x2 - x1) * (py - y2)) / den;
-          var b2 = ((y2 - y0) * (px - x2) + (x0 - x2) * (py - y2)) / den;
-          var c2 = 1 - a - b2;
-          if (a < -0.001 || b2 < -0.001 || c2 < -0.001) continue;
-          var z = a * z0 + b2 * z1 + c2 * z2;
-          var dk = yy * Wg + xx;
-          if (z > depth[dk]) depth[dk] = z;
-        }
-      }
-    }
-    return { depth: depth, W: Wg, H: Hg, ext: ext, map: map };
-  }
-  function ai3dLoopBBox(pts) {
-    var x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
-    for (var i = 0; i < pts.length; i++) {
-      var p = pts[i];
-      if (p[0] < x0) x0 = p[0]; if (p[0] > x1) x1 = p[0];
-      if (p[1] < y0) y0 = p[1]; if (p[1] > y1) y1 = p[1];
-    }
-    return { x0: x0, x1: x1, y0: y0, y1: y1, w: x1 - x0, h: y1 - y0, area: Math.max(0, (x1 - x0) * (y1 - y0)) };
-  }
-  function ai3dBuildVecMesh(mesh, b, view, Wv, Hv, kind) {
-    var Wg = 450, Hg = Math.max(110, Math.round(Hv / 2)), mg = 17;
-    var g = ai3dDepthGrid(mesh, b, view, Wg, Hg, mg);
-    var depth = g.depth, dMax = -1e30;
-    for (var i = 0; i < depth.length; i++) if (depth[i] > dMax) dMax = depth[i];
-    if (dMax < -1e29) return { outer: [], inner: [] };
-    var sx = Wv / Wg, sy = Hv / Hg;
-    var conv = function (loop) {
-      var out = [];
-      for (var k = 0; k < loop.length; k++) out.push([loop[k][0] * sx, loop[k][1] * sy]);
-      return ai3dSimplifyLoop(out, 1.9);
-    };
-    var cover = new Uint8Array(Wg * Hg);
-    for (var ci = 0; ci < depth.length; ci++) if (depth[ci] > -1e29) cover[ci] = 1;
-    var lo = ai3dTraceMask(cover, Wg, Hg).map(conv).filter(function (l) { return l.length >= 4; });
-    if (!lo.length) return { outer: [], inner: [] };
-    var outerIdx = 0, outerArea = 0;
-    lo.forEach(function (l, k) { var bb = ai3dLoopBBox(l); if (bb.area > outerArea) { outerArea = bb.area; outerIdx = k; } });
-    var outer = lo[outerIdx], inner = [];
-    if (kind === 'top') {
-      var levels = [0.12, 0.3, 0.55];
-      levels.forEach(function (lv) {
-        var th = dMax - g.ext.dd * lv, mask = new Uint8Array(Wg * Hg);
-        for (var q = 0; q < depth.length; q++) if (depth[q] >= th) mask[q] = 1;
-        ai3dTraceMask(mask, Wg, Hg).forEach(function (lp) {
-          var q2 = conv(lp); if (q2.length < 4) return;
-          var bb = ai3dLoopBBox(q2);
-          if (bb.area < Wv * Hv * 0.0007) return;
-          if (bb.area > outerArea * 0.9) return;
-          inner.push(q2);
-        });
+    if (HOST.available && typeof HOST.call === 'function') {
+      return HOST.call('httpJson', { url: url, method: 'POST', headers: headers, body: payload, timeoutMs: 120000 }).then(function (res) {
+        return parseResp((res && res.status) || 0, (res && res.body) || '');
       });
     }
-    return { outer: [ai3dLoopToPath(outer)], inner: inner.map(ai3dLoopToPath) };
-  }
-  /* STEP: наружный силуэт = объединение проекций всех петель (обход отсутствия единой внешней петли).
-     Затем трассируем границу объединения в вектор. Внутренние линии — только видимые петли ближней стороны. */
-  function ai3dStepSilhouette(mesh, b, view, Wv, Hv) {
-    try {
-      var Wg = 340, Hg = Math.max(100, Math.round(Wg * Hv / Math.max(1, Wv))), mg = 8;
-      var ext = ai3dViewExtents(b, view), mapG = ai3dProjectMap(ext, Wg, Hg, mg);
-      var cv = document.createElement('canvas'); cv.width = Wg; cv.height = Hg;
-      var ctx = cv.getContext('2d'); if (!ctx) return [];
-      ctx.fillStyle = '#fff';
-      var R = view.right, U = view.up;
-      (mesh.loops || []).forEach(function (lp) {
-        if (lp.length < 3) return;
-        ctx.beginPath();
-        for (var i = 0; i < lp.length; i++) {
-          var p = lp[i];
-          var x = mapG.offX + (p[0] * R[0] + p[1] * R[1] + p[2] * R[2] - ext.uMin) * mapG.sc;
-          var y = mapG.offY + (ext.vMax - (p[0] * U[0] + p[1] * U[1] + p[2] * U[2])) * mapG.sc;
-          if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
-        }
-        ctx.closePath(); ctx.fill();
-      });
-      var data = ctx.getImageData(0, 0, Wg, Hg).data, mask = new Uint8Array(Wg * Hg);
-      for (var q = 0; q < mask.length; q++) if (data[q * 4 + 3] > 100) mask[q] = 1;
-      var loops = ai3dTraceMask(mask, Wg, Hg), mapV = ai3dProjectMap(ext, Wv, Hv, 34), items = [];
-      loops.forEach(function (lp) {
-        if (lp.length < 4) return;
-        var out = [];
-        for (var i = 0; i < lp.length; i++) {
-          var u = ext.uMin + (lp[i][0] - mapG.offX) / mapG.sc;
-          var v = ext.vMax - (lp[i][1] - mapG.offY) / mapG.sc;
-          out.push([mapV.offX + (u - ext.uMin) * mapV.sc, mapV.offY + (ext.vMax - v) * mapV.sc]);
-        }
-        out = ai3dSimplifyLoop(out, 1.9);
-        if (out.length < 3) return;
-        var bb = ai3dLoopBBox(out);
-        items.push({ pts: out, area: bb.area });
-      });
-      items.sort(function (a, b2) { return b2.area - a.area; });
-      if (!items.length) return [];
-      var topA = items[0].area, kept = [items[0]];
-      for (var k = 1; k < items.length; k++) if (items[k].area >= topA * 0.04) kept.push(items[k]);
-      return kept;
-    } catch (e) { return []; }
-  }
-  function ai3dBuildVecStep(mesh, b, view, Wv, Hv, bandFrac, maxDropFrac) {
-    var ext = ai3dViewExtents(b, view), map = ai3dProjectMap(ext, Wv, Hv, 34);
-    var R = view.right, U = view.up, D = view.dir, dd = ext.dd, dMax = ext.dMax;
-    var infos = [];
-    (mesh.loops || []).forEach(function (lp) {
-      var uMin = Infinity, uMax = -Infinity, vMin = Infinity, vMax = -Infinity, dMin = Infinity, dMaxL = -Infinity;
-      for (var i = 0; i < lp.length; i++) {
-        var p = lp[i];
-        var u = p[0] * R[0] + p[1] * R[1] + p[2] * R[2], v = p[0] * U[0] + p[1] * U[1] + p[2] * U[2], d = p[0] * D[0] + p[1] * D[1] + p[2] * D[2];
-        if (u < uMin) uMin = u; if (u > uMax) uMax = u;
-        if (v < vMin) vMin = v; if (v > vMax) vMax = v;
-        if (d < dMin) dMin = d; if (d > dMaxL) dMaxL = d;
-      }
-      infos.push({ lp: lp, dMin: dMin, dMaxL: dMaxL, area: Math.max(0, (uMax - uMin) * (vMax - vMin)) });
+    return fetch(url, { method: 'POST', headers: headers, body: payload }).then(function (r) {
+      return r.text().then(function (txt) { return parseResp(r.status, txt); });
     });
-    var sil = ai3dStepSilhouette(mesh, b, view, Wv, Hv);
-    var outerList = sil.map(function (s) { return s.pts; }), outerArea = sil.length ? sil[0].area : 0;
-    var mapLoop = function (lp) {
-      var vp = [];
-      for (var j = 0; j < lp.length; j++) {
-        var p2 = lp[j];
-        var uu = p2[0] * R[0] + p2[1] * R[1] + p2[2] * R[2], vv = p2[0] * U[0] + p2[1] * U[1] + p2[2] * U[2];
-        vp.push([map.offX + (uu - ext.uMin) * map.sc, map.offY + (ext.vMax - vv) * map.sc]);
+  }
+  function aiContentFromResponse(j) {
+    if (!j) return '';
+    if (typeof j === 'string') return j;
+    if (Array.isArray(j.choices) && j.choices.length) {
+      var c = j.choices[0];
+      if (c && c.message) {
+        if (typeof c.message.content === 'string') return c.message.content;
+        if (Array.isArray(c.message.content)) return c.message.content.map(function (x) { return x && x.text ? x.text : ''; }).join('');
       }
-      return ai3dSimplifyLoop(vp, 1.7);
-    };
-    /* видимые петли ближней стороны (без глубин/задних стенок) */
-    var nearMapped = [];
-    infos.forEach(function (inf) {
-      if (inf.dMaxL < dMax - dd * maxDropFrac || inf.dMin < dMax - dd * bandFrac) return;
-      var pts = mapLoop(inf.lp); if (pts.length < 3) return;
-      var bb = ai3dLoopBBox(pts);
-      nearMapped.push({ pts: pts, area: bb.area });
-    });
-    nearMapped.sort(function (a, b2) { return b2.area - a.area; });
-    if (!outerList.length) {
-      if (!nearMapped.length) return { outer: [], inner: [] };
-      outerList = [nearMapped[0].pts]; outerArea = nearMapped[0].area; nearMapped = nearMapped.slice(1);
+      if (c && typeof c.text === 'string') return c.text;
     }
-    var inner = [], seen = [];
-    nearMapped.forEach(function (m) {
-      if (m.area < Wv * Hv * 0.0007) return;
-      if (m.area > outerArea * 0.9) return;
-      var bb = ai3dLoopBBox(m.pts), cx = (bb.x0 + bb.x1) / 2, cy = (bb.y0 + bb.y1) / 2;
-      for (var k = 0; k < seen.length; k++) {
-        if (Math.abs(bb.area - seen[k].area) <= Math.max(40, seen[k].area * 0.12) && Math.abs(cx - seen[k].cx) < 7 && Math.abs(cy - seen[k].cy) < 7) return;
-      }
-      seen.push({ area: bb.area, cx: cx, cy: cy });
-      inner.push(m.pts);
-    });
-    return { outer: outerList.map(ai3dLoopToPath), inner: inner.map(ai3dLoopToPath) };
+    if (j.message) return typeof j.message.content === 'string' ? j.message.content : '';
+    if (typeof j.output_text === 'string') return j.output_text;
+    return '';
   }
-  function ai3dBuildVector(mesh, b, pinView, topView, Wf, Hf, Wt, Ht) {
-    if (mesh.kind === 'step') {
-      return {
-        pinout: ai3dBuildVecStep(mesh, b, pinView, Wf, Hf, 0.085, 0.012),
-        /* вид сверху: наружный силуэт + только видимые петли верхней стороны */
-        top: ai3dBuildVecStep(mesh, b, topView, Wt, Ht, 0.16, 0.05)
-      };
-    }
+  function aiNormalizeSpec(o) {
+    var pal = ['#c62828', '#1c1f24', '#e8b400', '#2e7d32', '#1565c0', '#e05a8a', '#ef6c00', '#8e8e8e', '#6a1b9a', '#2f6fb0'];
+    var rawPins = Array.isArray(o.pins) ? o.pins : [];
+    var pins = rawPins.slice(0, 200).map(function (p, i) {
+      if (typeof p === 'string') p = { name: p };
+      p = p || {};
+      var label = p.label != null ? String(p.label) : (p.id != null ? String(p.id) : String(i + 1));
+      var col = /^#[0-9a-f]{3,6}$/i.test(String(p.color || '')) ? String(p.color) : pal[i % pal.length];
+      var role = (p.role === 'power' || p.role === 'ground') ? p.role : 'signal';
+      return { id: p.id != null ? String(p.id) : label, label: label, name: String(p.name || p.description || ('Контакт ' + label)), color: col, role: role, note: String(p.note || '') };
+    });
+    if (!pins.length) return null;
+    var rows = parseInt(o.rows, 10) || 0, cols = parseInt(o.cols, 10) || 0;
+    if (!rows || !cols) { cols = Math.max(1, Math.min(30, Math.ceil(Math.sqrt(pins.length)))); rows = Math.ceil(pins.length / cols); }
+    var cat = String(o.cat || o.category || 'Пользовательские');
+    var nm = String(o.name || 'ИИ-компонент').trim().slice(0, 80) || 'ИИ-компонент';
+    var id = String(o.id || '').replace(/[^A-Za-z0-9_]/g, '');
+    if (!id) id = 'custom_ai_' + Date.now().toString(36) + Math.floor(Math.random() * 1000);
+    if (id.indexOf('custom_') !== 0) id = 'custom_' + id;
+    var prefix = String(o.prefix || 'X').replace(/[^A-Za-zА-Яа-я0-9]/g, '').slice(0, 8) || 'X';
     return {
-      pinout: ai3dBuildVecMesh(mesh, b, pinView, Wf, Hf, 'pinout'),
-      top: ai3dBuildVecMesh(mesh, b, topView, Wt, Ht, 'top')
+      template: 'generic', coding: 1, base: 'pdm30', id: id, name: nm, prefix: prefix, cat: cat,
+      pins: pins, rows: Math.max(1, Math.min(20, rows)), cols: Math.max(1, Math.min(30, cols)), aiGenerated: true
     };
   }
+  function aiExtractSpecFromText(text) {
+    var str = String(text || '').trim();
+    if (!str) return null;
+    var fence = /```(?:json)?\s*([\s\S]*?)```/i.exec(str);
+    var cand = fence ? fence[1].trim() : str;
+    var start = cand.indexOf('{'), end = cand.lastIndexOf('}');
+    if (start < 0 || end <= start) return null;
+    var o = null;
+    try { o = JSON.parse(cand.slice(start, end + 1)); } catch (e) { return null; }
+    if (!o || typeof o !== 'object' || !Array.isArray(o.pins) || !o.pins.length) return null;
+    try { return aiNormalizeSpec(o); } catch (e) { return null; }
+  }
+  function aiThinkingPush() {
+    var log = document.getElementById('aiChat'); if (!log) return null;
+    var d = document.createElement('div'); d.className = 'ai-msg bot ai-thinking'; d.innerHTML = 'ИИ думает…';
+    log.appendChild(d); log.scrollTop = log.scrollHeight; return d;
+  }
+  function aiSetSendBusy(busy) {
+    var sb = document.getElementById('aiSend');
+    if (sb) { sb.disabled = !!busy; sb.textContent = busy ? '… ИИ думает' : '✦ Сгенерировать'; }
+    aiState.busy = !!busy;
+  }
+  (function bindAiSettingsUi() {
+    var dl = document.getElementById('stAiProviderList');
+    if (dl) dl.innerHTML = AI_PROVIDER_PRESETS.map(function (p) { return '<option value="' + esc(p.id) + '">' + esc(p.title) + '</option>'; }).join('');
+    var ml = document.getElementById('stAiModelList');
+    if (ml) ml.innerHTML = AI_PROVIDER_PRESETS.map(function (p) { return '<option value="' + esc(p.model) + '">' + esc(p.title) + '</option>'; }).join('');
+    function bindField(id, key) {
+      var el = document.getElementById(id); if (!el) return;
+      el.addEventListener('input', function () {
+        aiSettings()[key] = el.value.trim();
+        aiPersist();
+        var st = document.getElementById('stAiStatus'); if (st && st.dataset.msg) { delete st.dataset.msg; st.textContent = ''; }
+        aiUpdateFootNote();
+      });
+    }
+    bindField('stAiKey', 'key'); bindField('stAiBase', 'base'); bindField('stAiProvider', 'provider'); bindField('stAiModel', 'model');
+    var prov = document.getElementById('stAiProvider');
+    if (prov) prov.addEventListener('change', function () {
+      var p = aiProviderPreset(prov.value);
+      if (!p) return;
+      var b = document.getElementById('stAiBase'), m = document.getElementById('stAiModel');
+      if (b && !b.value.trim()) { b.value = p.base; aiSettings().base = p.base; }
+      if (m && !m.value.trim()) { m.value = p.model; aiSettings().model = p.model; }
+      aiPersist(); aiUpdateFootNote();
+    });
+    var fill = document.getElementById('stAiFill');
+    if (fill) fill.addEventListener('click', function () {
+      var p = aiProviderPreset(aiSettings().provider);
+      if (!p) { toast('Неизвестный идентификатор поставщика. Используйте: ' + AI_PROVIDER_PRESETS.map(function (x) { return x.id; }).join(', '), 'err'); return; }
+      var b = document.getElementById('stAiBase'), m = document.getElementById('stAiModel');
+      if (b) b.value = p.base;
+      if (m) m.value = p.model;
+      aiSettings().base = p.base; aiSettings().model = p.model;
+      aiPersist(); aiUpdateFootNote();
+      toast('Подставлены URL и модель для «' + p.title + '»', 'ok');
+    });
+    var test = document.getElementById('stAiTest');
+    if (test) test.addEventListener('click', function () {
+      var st = document.getElementById('stAiStatus');
+      var cfg = aiSettings();
+      if (!String(cfg.key || '').trim() || !String(cfg.base || '').trim()) { if (st) { st.dataset.msg = '1'; st.style.color = 'var(--warn)'; st.textContent = 'Укажите API-ключ и Базовый URL.'; } return; }
+      if (st) { st.style.color = ''; st.textContent = 'Проверяю подключение…'; delete st.dataset.msg; }
+      test.disabled = true;
+      aiApiRequest([{ role: 'user', content: 'Ответь одним словом: ok' }], { temperature: 0, max_tokens: 8 }).then(function (j) {
+        test.disabled = false;
+        var c = aiContentFromResponse(j);
+        if (st) { st.dataset.msg = '1'; st.style.color = 'var(--ok)'; st.textContent = '✓ Подключение работает: ' + (c || 'ok').slice(0, 80).replace(/\s+/g, ' '); }
+        toast('ИИ подключён', 'ok');
+      }).catch(function (err) {
+        test.disabled = false;
+        if (st) { st.dataset.msg = '1'; st.style.color = 'var(--danger)'; st.textContent = '✗ ' + (err && err.message ? err.message : String(err)); }
+        toast('ИИ: ошибка подключения', 'err');
+      });
+    });
+  })();
+
+
+  /* ---- 3D-модели: разбор STL / OBJ / GLB, автоопределение гнёзд и ортогональные виды ---- */
+  /* ===================== STEP (ISO 10303-21): рёбра, дуги, контуры ===================== */
+  /* Распиновка STEP по замкнутым контурам на ближней к камере стороне: работает и на переди, и на тыле */
+  /* Запасной вариант для STEP: точные окружности, лежащие на выбранной стороне лицом к камере */
+  /* Каркасный вид STEP: рёбра и дуги с глубинной градацией (без заливки граней) */
+
+  /* Векторная иллюстрация: контуры корпуса + контуры карманов и номера контактов */
   function aiModelPinStroke(col, inPrint) {
     if (inPrint) return '#1a2026';
     var c = String(col || '#ff9a4d'), m = /^#([0-9a-f]{6})$/i.exec(c);
@@ -18025,7 +17243,7 @@ var cmh = e.target.closest ? e.target.closest('[data-cm-h]') : null;
     }
     return c;
   }
-  /* Векторная иллюстрация: контуры корпуса + контуры карманов и номера контактов */
+
   function aiModelVecBody(model, pins, kind, inPrint, interactive, flip) {
     if (!model || !model.vec || !model.vec[kind]) return '';
     var v = model.vec[kind], W = kind === 'top' ? model.topW : model.pinoutW, H = kind === 'top' ? model.topH : model.pinoutH;
@@ -18072,69 +17290,6 @@ var cmh = e.target.closest ? e.target.closest('[data-cm-h]') : null;
     if (model.format === 'STEP') return (model.edges || 0) + ' рёбер';
     return (model.tris || 0) + ' треуг.';
   }
-  function ai3dAnalyze(mesh, filename, format, opts) {
-    opts = opts || {};
-    var b = ai3dMeshBounds(mesh.pos);
-    /* считаем гнёзда для всех шести сторон — это подсказывает пользователю, где находится торец */
-    var detByView = {}, scores = {};
-    AI3D_VIEWS.forEach(function (v) {
-      var dt = ai3dDetectPins(mesh, b, v);
-      detByView[v.id] = dt;
-      scores[v.id] = dt.pins.length || 0;
-    });
-    var pinView = null;
-    if (opts.pinView && opts.pinView !== 'auto') pinView = ai3dViewById(opts.pinView);
-    if (!pinView) {
-      var best = null, bestScore = -1;
-      AI3D_VIEWS.forEach(function (v) { if (scores[v.id] > bestScore) { bestScore = scores[v.id]; best = v; } });
-      pinView = bestScore > 0 ? best : (ai3dViewById('back') || AI3D_VIEWS[0]);
-    }
-    var pins = ai3dOrderPins(detByView[pinView.id].pins);
-    var topView = null;
-    if (opts.topView && opts.topView !== 'auto') topView = ai3dViewById(opts.topView);
-    if (!topView) {
-      var perp = AI3D_VIEWS.filter(function (v) { return Math.abs(v.dir[0] * pinView.dir[0] + v.dir[1] * pinView.dir[1] + v.dir[2] * pinView.dir[2]) < 0.01; });
-      var pref = null;
-      for (var pi = 0; pi < perp.length; pi++) if (perp[pi].id === 'top') pref = perp[pi];
-      if (!pref) pref = perp[0] || pinView;
-      topView = pref;
-    }
-    var pe = ai3dViewExtents(b, pinView), te = ai3dViewExtents(b, topView);
-    var Wf = 900, margin = 34;
-    var Hf = Math.max(360, Math.min(760, Math.round(Wf * (pe.dv / Math.max(pe.du, 1e-6)))));
-    var Wt = 900;
-    var Ht = Math.max(300, Math.min(680, Math.round(Wt * (te.dv / Math.max(te.du, 1e-6)))));
-    var map = ai3dProjectMap(pe, Wf, Hf, margin);
-    var normPins = pins.map(function (p) {
-      var wm = (p.w != null ? p.w : 2 * p.r), hm = (p.h != null ? p.h : 2 * p.r);
-      return {
-        nx: (map.offX + (p.x - pe.uMin) * map.sc) / Wf, ny: (map.offY + (pe.vMax - p.y) * map.sc) / Hf,
-        rad: p.r * map.sc, radN: p.r * map.sc / Wf,
-        bwN: wm * map.sc / Wf, bhN: hm * map.sc / Hf
-      };
-    });
-    var thumbs = opts.thumbs || null;
-    if (!thumbs) {
-      thumbs = {};
-      AI3D_VIEWS.forEach(function (v) {
-        var e = ai3dViewExtents(b, v), tw = 220;
-        var th = Math.max(100, Math.min(190, Math.round(tw * (e.dv / Math.max(e.du, 1e-6)))));
-        thumbs[v.id] = { img: ai3dRenderView(mesh, b, v, tw, th, 10, true), w: tw, h: th, pins: scores[v.id] || 0 };
-      });
-    }
-    /* векторные контуры для распиновки и вида сверху (без растровых изображений) */
-    var vec = ai3dBuildVector(mesh, b, pinView, topView, Wf, Hf, Wt, Ht);
-    var isStep = format === 'STEP';
-    return {
-      kind: '3d', format: format, filename: filename,
-      tris: isStep ? 0 : Math.floor(mesh.idx.length / 3), edges: isStep ? (mesh.polylines || []).length : 0,
-      unitLabel: isStep ? 'рёбер' : 'треуг.', verts: Math.floor(mesh.pos.length / 3),
-      pinCount: normPins.length, autoPins: normPins.length > 0, pins: normPins,
-      pinoutW: Wf, pinoutH: Hf, topW: Wt, topH: Ht, vec: vec,
-      pinViewId: pinView.id, pinViewLabel: pinView.label, topViewId: topView.id, topViewLabel: topView.label,
-      viewScores: scores, thumbs: thumbs
-    };
-  }
   function aiModelPinoutBody(model, pins) {
     var W = model.pinoutW, H = model.pinoutH;
     var s = '<image x="0" y="0" width="' + W + '" height="' + H + '" href="' + model.pinoutImg + '" preserveAspectRatio="none"/>';
@@ -18159,139 +17314,6 @@ var cmh = e.target.closest ? e.target.closest('[data-cm-h]') : null;
   }
   function aiModelTopBody(model) {
     return '<image x="0" y="0" width="' + model.topW + '" height="' + model.topH + '" href="' + model.topImg + '" preserveAspectRatio="none"/>';
-  }
-  function aiGenerateSpec(prompt, modelInfo) {
-    var t = String(prompt || '').trim();
-    if (!t) return null;
-    var low = t.toLowerCase();
-    var spec = { template: 'generic', coding: 1, base: 'pdm30', cat: 'Пользовательские', prefix: 'X' };
-    var isTE = /2389578|super\s*seal|супер\s*сил|amp\s*superseal|amp\s*seal/.test(low);
-    var isPdm = /pdm|link|fury|g4x|эбу|ecu\b/.test(low) || (/68/.test(low) && /(контакт|пин|pin)/.test(low));
-    if (isTE && !(/pdm|link|fury|g4x/.test(low))) {
-      spec.template = 'ss34';
-      spec.coding = /2389578\s*[-–_]?\s*2|coding\s*2/.test(low) ? 2 : 1;
-      spec.cat = 'Соединитель'; spec.prefix = 'X';
-    } else if (isPdm) {
-      spec.template = 'pdm';
-      spec.base = /link|fury|g4x/.test(low) ? 'fury' : 'pdm30';
-      spec.cat = 'Управление';
-      spec.prefix = spec.base === 'fury' ? 'ECU' : 'PDM';
-    }
-    var overrides = aiParsePinOverrides(t);
-    function ovApply(p) {
-      var keys = [String(p.id).toUpperCase(), (p.label != null ? String(p.label).toUpperCase() : '')];
-      var o = null;
-      for (var i = 0; i < keys.length; i++) if (keys[i] && overrides[keys[i]]) { o = overrides[keys[i]]; break; }
-      if (o) { p.name = o; p.color = aiColorFromText(o, p.color); }
-      return p;
-    }
-    if (spec.template === 'ss34') {
-      var bs = LIB[spec.coding === 2 ? 'te2389578_2' : 'te2389578_1'];
-      spec.pins = (bs && bs.pins ? bs.pins : []).map(function (bp) {
-        return { id: bp.id, label: bp.label, name: '', x: bp.x, y: bp.y, dir: bp.dir, role: 'signal', color: bp.color || '#9aa4ad', note: '' };
-      });
-      spec.pins.forEach(ovApply);
-      spec.pins.forEach(function (p) { if (!p.name) p.name = 'Контакт ' + p.label; });
-      spec.rows = 9; spec.cols = 9;
-    } else if (spec.template === 'pdm') {
-      var bpBase = LIB[spec.base === 'fury' ? 'fury' : 'pdm30'];
-      spec.pins = (bpBase && bpBase.pins ? bpBase.pins : []).map(function (bp) {
-        return { id: bp.id, label: bp.label, name: bp.name || '', x: bp.x, y: bp.y, dir: bp.dir, role: bp.role || 'signal', color: bp.color || '#9aa4ad', note: bp.note || '' };
-      });
-      spec.pins.forEach(ovApply);
-      spec.pins.forEach(function (p) { if (!p.name) p.name = 'Контакт ' + p.label; });
-      spec.rows = 9; spec.cols = 9;
-    } else {
-      var mN = low.match(/(\d{1,3})\s*(?:контакт|пин|pin|позиц)/);
-      var n = mN ? parseInt(mN[1], 10) : 4;
-      n = Math.max(1, Math.min(100, n));
-      var mRC = low.match(/(\d{1,2})\s*[x×х]\s*(\d{1,2})/);
-      var cols = n <= 4 ? n : Math.max(1, Math.ceil(Math.sqrt(n)));
-      if (mRC) cols = Math.max(1, Math.min(30, parseInt(mRC[1], 10)));
-      if (cols > n) cols = n;
-      var rows = Math.ceil(n / cols);
-      var pal = ['#c62828', '#1c1f24', '#e8b400', '#2e7d32', '#1565c0', '#e05a8a', '#ef6c00', '#8e8e8e', '#6a1b9a', '#2f6fb0'];
-      spec.pins = [];
-      for (var gi = 0; gi < n; gi++) { var gid = String(gi + 1); spec.pins.push({ id: gid, label: gid, name: '', color: pal[gi % pal.length], role: 'signal', note: '' }); }
-      spec.pins.forEach(ovApply);
-      spec.pins.forEach(function (p) { if (!p.name) p.name = 'Контакт ' + p.label; });
-      spec.rows = rows; spec.cols = cols;
-    }
-    if (modelInfo) {
-      var detected = (modelInfo.pins && modelInfo.pins.length) || 0;
-      var prevTpl = spec.template;
-      var userN = 0, umN = low.match(/(\d{1,3})\s*(?:контакт|пин|pin|позиц)/);
-      if (umN) { userN = parseInt(umN[1], 10); if (!(userN > 0 && userN <= 80)) userN = 0; }
-      var maxDetected = 0;
-      if (modelInfo.viewScores) Object.keys(modelInfo.viewScores).forEach(function (vk) { if (modelInfo.viewScores[vk] > maxDetected) maxDetected = modelInfo.viewScores[vk]; });
-      var templateN = (prevTpl === 'ss34' || prevTpl === 'pdm') ? spec.pins.length : 0;
-      var fallbackN = templateN || maxDetected || spec.pins.length;
-      var wanted = userN ? (userN !== detected ? userN : detected) : (detected > 0 ? detected : fallbackN);
-      if (wanted !== spec.pins.length) {
-        var mdlPal = ['#c62828', '#1c1f24', '#e8b400', '#2e7d32', '#1565c0', '#e05a8a', '#ef6c00', '#8e8e8e', '#6a1b9a', '#2f6fb0'];
-        spec.pins = [];
-        for (var mi = 0; mi < wanted; mi++) {
-          var mid = String(mi + 1);
-          spec.pins.push({ id: mid, label: mid, name: '', color: mdlPal[mi % mdlPal.length], role: 'signal', note: '' });
-        }
-        spec.pins.forEach(ovApply);
-        spec.pins.forEach(function (p) { if (!p.name) p.name = 'Контакт ' + p.label; });
-        var mc = wanted <= 4 ? wanted : Math.ceil(Math.sqrt(wanted));
-        spec.cols = Math.max(1, mc); spec.rows = Math.ceil(wanted / spec.cols);
-      }
-      var norm = (detected && wanted === detected) ? modelInfo.pins.slice() : [];
-      if (!norm.length) {
-        var ncol = spec.cols || Math.ceil(Math.sqrt(spec.pins.length));
-        var nrow = Math.max(1, Math.ceil(spec.pins.length / ncol));
-        norm = [];
-        for (var pi = 0; pi < spec.pins.length; pi++) {
-          var rr = Math.floor(pi / ncol), cc2 = pi % ncol;
-          norm.push({ nx: (cc2 + 0.5) / ncol, ny: (rr + 0.5) / nrow });
-        }
-      }
-      var modelPins = [];
-      spec.pins.forEach(function (p, i) {
-        var np = norm[i];
-        if (np) {
-          p.x = Math.round(70 + np.nx * 332); p.y = Math.round(46 + np.ny * 150);
-          p.modelNx = np.nx; p.modelNy = np.ny;
-          var bw = np.bwN != null ? np.bwN : Math.max(0.035, 0.62 / Math.max(1, spec.cols || 1));
-          var bh = np.bhN != null ? np.bhN : Math.max(0.045, 0.55 / Math.max(1, spec.rows || 1));
-          p.nx = np.nx; p.ny = np.ny; p.bwN = bw; p.bhN = bh; p.radN = np.radN != null ? np.radN : Math.min(bw, bh) / 2;
-          modelPins.push({ nx: p.nx, ny: p.ny, radN: p.radN, bwN: p.bwN, bhN: p.bhN });
-        } else {
-          if (p.x == null) { p.x = 120; p.y = 80 + i * 4; }
-          modelPins.push(null);
-        }
-      });
-      modelInfo.pins = modelPins;
-      spec.model = modelInfo;
-      spec.modelSource = prevTpl === 'ss34' ? 'te' : prevTpl === 'pdm' ? 'pdm' : null;
-      spec.template = 'model';
-    }
-    var mName = t.match(/(?:название|имя)\s*:\s*([^\n;]+)/i);
-    var name = mName ? mName[1].trim().replace(/[.]$/, '') : '';
-    if (!name) {
-      var mq = t.match(/[«"']([^«»"'\n]{2,48})[»"']/);
-      if (mq) name = mq[1].trim();
-    }
-    if (!name) {
-      var md = t.match(/(?:под названием|назови|называется|с именем)\s+([^\n,;]+)/i);
-      if (md) name = md[1].trim().replace(/[.]$/, '');
-    }
-    if (!name) {
-      if (spec.template === 'pdm') name = (spec.base === 'fury' ? 'Link Fury' : 'PDM-модуль') + ' (ИИ)';
-      else if (spec.template === 'ss34') name = 'SuperSeal 34' + (spec.coding === 2 ? 'B' : 'A') + ' (ИИ)';
-      else if (spec.template === 'model') name = spec.modelSource === 'te' ? 'SuperSeal 34 (3D)' : spec.modelSource === 'pdm' ? 'PDM-модуль (3D)' : 'Разъём ' + spec.pins.length + ' pin (3D)';
-      else name = 'Разъём ' + spec.pins.length + ' pin (ИИ)';
-    }
-    var mPref = t.match(/префикс\s*:\s*([A-Za-zА-Яа-я0-9_-]+)/i);
-    var mCat = t.match(/категория\s*:\s*([^\n;]+)/i);
-    if (mPref) spec.prefix = mPref[1].trim().toUpperCase();
-    if (mCat) spec.cat = mCat[1].trim().replace(/[.]$/, '');
-    spec.name = name;
-    spec.id = 'custom_ai_' + Date.now().toString(36) + Math.floor(Math.random() * 900 + 100);
-    return spec;
   }
   function aiSpecToRec(spec) {
     return {
@@ -18373,7 +17395,7 @@ var cmh = e.target.closest ? e.target.closest('[data-cm-h]') : null;
     var editing = canEdit && !!aiState.editMode;
     var typeTitle = isModel ? ('3D-модель: ' + spec.model.filename + ' · ' + spec.model.format + ' · ' + aiModelSizeText(spec.model) + ' · векторные контуры') :
       spec.template === 'ss34' ? ('По образцу TE 2389578-' + (spec.coding === 2 ? '2' : '1')) :
-      spec.template === 'pdm' ? ('По образцу ' + (spec.base === 'fury' ? 'Link G4X Fury' : 'PDM30')) : 'Универсальная компоновка';
+      spec.template === 'pdm' ? ('По образцу ' + (spec.base === 'fury' ? 'Link G4X Fury' : 'PDM30')) : (spec.aiGenerated ? 'Спецификация ИИ' : 'Универсальная компоновка');
     var autoUsed = isModel && !spec.edited && spec.model.autoPins && spec.pins.length === spec.model.pinCount;
     var badge = isModel ? (spec.edited ? ('✎ поправлено · ' + spec.pins.length + ' конт.') : (autoUsed ? ('3D · гнёзд: ' + spec.model.pinCount) : ('3D · контактов: ' + spec.pins.length))) :
       spec.template === 'pdm' ? '2 × TE 2389578' : spec.template === 'ss34' ? 'TE 2389578' : 'Свой компонент';
@@ -18485,9 +17507,7 @@ var cmh = e.target.closest ? e.target.closest('[data-cm-h]') : null;
   }
   function aiResetCorrections() {
     aiState.editMode = false;
-    if (!aiState.parsed) { if (aiState.spec) aiRenderPreview(aiState.spec); return; }
-    aiReanalyzeOrientation(true);
-    aiChatPush('bot', 'Ручные поправки сброшены — распиновка снова построена по 3D-модели.');
+    if (aiState.spec) aiRenderPreview(aiState.spec);
   }
   function aiChatPush(who, html) {
     var log = document.getElementById('aiChat'); if (!log) return;
@@ -18497,7 +17517,9 @@ var cmh = e.target.closest ? e.target.closest('[data-cm-h]') : null;
   }
   function aiEnsureGreeting() {
     var log = document.getElementById('aiChat'); if (!log || log.childNodes.length) return;
-    aiChatPush('bot', '<b>Здравствуйте! Я помогу создать компоненты для вашей схемы.</b>\nОпишите, что нужно, например: «Создай разъём TE 2389578-1 по образцу» или «Создай модуль PDM на 68 контактов».\n\nМожно приложить <b>3D-модель</b> (STL, OBJ, GLB или STEP) — я разберу геометрию, найду гнёзда на выбранной стороне (переди или тыле), построю векторные контуры разъёма: распиновку и вид сверху для жгутов. Затем компонент можно добавить в библиотеку и сразу разместить на схеме.');
+    var cfg = aiSettings();
+    var ok = !!(String(cfg.key || '').trim() && String(cfg.base || '').trim());
+    aiChatPush('bot', '<b>Здравствуйте! Я — ИИ-помощник SportWire (реальный ИИ через API).</b>\nОпишите компонент — я верну его спецификацию: например, «Создай разъём XT60 на 2 контакта: 1 — плюс (красный), 2 — минус (чёрный)» или «Создай модуль PDM на 68 контактов: …».\n' + (ok ? ('Настроено: <b>' + esc(cfg.model || 'модель по умолчанию') + '</b> · ' + esc(aiEndpointUrl(cfg.base)) + '.') : '⚠ <b>ИИ не настроен:</b> откройте «Настройки» → «ИИ-помощник — реальный ИИ (OpenAI-совместимый API)» и укажите Ключ API и Базовый URL.'));
   }
   function aiResetModelUi() {
     aiState.model = null; aiState.parsed = null; aiState.thumbs = null; aiState.orient = { pin: 'auto', top: 'auto' }; aiState.lastPrompt = ''; aiState.editMode = false; aiState.pinDrag = null;
@@ -18508,96 +17530,41 @@ var cmh = e.target.closest ? e.target.closest('[data-cm-h]') : null;
     var pv = document.getElementById('aiPinViews'), tv = document.getElementById('aiTopViews');
     if (pv) pv.innerHTML = ''; if (tv) tv.innerHTML = '';
   }
-  function aiRenderOrientation(model, orient) {
-    var host = document.getElementById('aiOrient'); if (!host) return;
-    if (!model || !model.thumbs) { host.hidden = true; return; }
-    host.hidden = false;
-    var pinEl = document.getElementById('aiPinViews'), topEl = document.getElementById('aiTopViews');
-    var build = function (kind, active) {
-      var h = '<button type="button" class="ai-view-auto' + (active === 'auto' ? ' active' : '') + '" data-orient-kind="' + kind + '" data-orient-view="auto" title="Определить автоматически">Авто</button>';
-      AI3D_VIEWS.forEach(function (v) {
-        var t = model.thumbs[v.id] || {};
-        h += '<button type="button" class="ai-view-btn' + (active === v.id ? ' active' : '') + '" data-orient-kind="' + kind + '" data-orient-view="' + v.id + '" title="' + esc(v.label) + (t.pins ? (' · найдено гнёзд: ' + t.pins) : ' · гнёзда не найдены') + '">' +
-          '<img src="' + t.img + '" alt=""><span>' + esc(v.label) + '</span>' + (t.pins ? '<em>' + t.pins + '</em>' : '') + '</button>';
-      });
-      return h;
-    };
-    if (pinEl) pinEl.innerHTML = build('pin', orient.pin);
-    if (topEl) topEl.innerHTML = build('top', orient.top);
-  }
-  function aiReanalyzeOrientation(silent) {
-    if (!aiState.parsed) return;
-    aiState.editMode = false;
-    var p = aiState.parsed;
-    var model = ai3dAnalyze(p.mesh, p.filename, p.format, { pinView: aiState.orient.pin, topView: aiState.orient.top, thumbs: aiState.thumbs });
-    aiState.model = model;
-    aiState.thumbs = model.thumbs;
-    var inp = document.getElementById('aiPrompt');
-    var prompt = aiState.lastPrompt || ((inp && inp.value) || '').trim() || 'Создай компонент по 3D-модели.';
-    var spec = aiGenerateSpec(prompt, model);
-    if (spec) { aiState.spec = spec; aiRenderPreview(spec); }
-    aiRenderOrientation(model, aiState.orient);
-    var info = document.getElementById('aiModelInfo');
-    if (info) { info.className = 'ai-model-info loaded'; info.textContent = '✓ ' + p.filename + ' · ' + p.format + ' · ' + aiModelSizeText(model) + ' · ' + (model.autoPins ? ('на выбранной стороне гнёзд: ' + model.pinCount) : 'гнёзда не найдены'); }
-    if (!silent) aiChatPush('bot', 'Ориентация обновлена: распиновка — <b>' + esc(model.pinViewLabel) + '</b>, вид сверху — <b>' + esc(model.topViewLabel) + '</b>. ' + (model.autoPins ? ('Найдено гнёзд: <b>' + model.pinCount + '</b>.') : 'Гнёзда на выбранной стороне не распознаны — укажите число контактов в описании (например, «24 контакта»).'));
-  }
-  function aiHandleModelFile(file) {
-    if (!file) return;
-    var info = document.getElementById('aiModelInfo');
-    function setInfo(txt, cls) { if (info) { info.textContent = txt; info.className = 'ai-model-info' + (cls ? ' ' + cls : ''); } }
-    var ext = String(file.name || '').split('.').pop().toLowerCase();
-    if (ext !== 'stl' && ext !== 'obj' && ext !== 'glb' && ext !== 'step' && ext !== 'stp') { setInfo('Формат не поддерживается: нужен STL, OBJ, GLB или STEP', 'err'); return; }
-    if (file.size > 80 * 1024 * 1024) { setInfo('Файл слишком большой (более 80 МБ)', 'err'); return; }
-    setInfo('Читаю 3D-модель «' + file.name + '»…', 'loading');
-    setTimeout(function () {
-      file.arrayBuffer().then(function (buf) {
-        try {
-          setInfo('Анализирую геометрию и ищу гнёзда…', 'loading');
-          setTimeout(function () {
-            try {
-              var parsed = ai3dParseModel(buf, file.name);
-              aiState.parsed = { mesh: parsed.mesh, filename: file.name, format: parsed.format };
-              aiState.orient = { pin: 'auto', top: 'auto' };
-              aiState.thumbs = null;
-              var model = ai3dAnalyze(parsed.mesh, file.name, parsed.format);
-              aiState.model = model;
-              aiState.thumbs = model.thumbs;
-              aiRenderOrientation(model, aiState.orient);
-              setInfo('✓ ' + file.name + ' · ' + model.format + ' · ' + aiModelSizeText(model) + ' · ' + (model.autoPins ? ('гнёзд: ' + model.pinCount) : 'гнёзда не распознаны') + ' · сторону можно изменить ниже', 'loaded');
-              var p = document.getElementById('aiPrompt');
-              if (p && !p.value.trim()) p.value = 'Создай компонент по 3D-модели. Название: ' + String(file.name).replace(/\.[^.]+$/, '');
-              aiChatPush('bot', '3D-модель <b>' + esc(file.name) + '</b> разобрана: ' + esc(model.format) + ', ' + aiModelSizeText(model) + '. ' + (model.autoPins ? ('На стороне «' + esc(model.pinViewLabel) + '» найдено гнёзд: <b>' + model.pinCount + '</b> — использую их для распиновки.') : 'Гнёзда автоматически не распознаны — контакты пронумерую по сетке.') + '\nРаспиновка и вид сверху рисуются векторными контурами. Если ориентация определена неверно — укажите торец с контактами и верх модели в панели «Ориентация 3D-модели» под файлом.');
-              aiHandleSend();
-            } catch (e) {
-              aiState.model = null; aiState.parsed = null; aiState.thumbs = null;
-              var oh = document.getElementById('aiOrient'); if (oh) oh.hidden = true;
-              setInfo('Ошибка 3D-модели: ' + String((e && e.message) || e).slice(0, 150), 'err');
-              aiChatPush('bot', 'Не удалось разобрать 3D-модель: ' + esc(String((e && e.message) || e).slice(0, 180)) + '. Поддерживаются STL, OBJ, GLB и STEP.');
-            }
-          }, 40);
-        } catch (e) {
-          aiState.model = null;
-          setInfo('Ошибка чтения файла: ' + String((e && e.message) || e).slice(0, 140), 'err');
-        }
-      }).catch(function (e) {
-        setInfo('Ошибка чтения файла: ' + String((e && e.message) || e).slice(0, 140), 'err');
-      });
-    }, 40);
-  }
   function aiHandleSend() {
     var inp = document.getElementById('aiPrompt'); if (!inp) return;
     var txt = inp.value.trim(); if (!txt) return;
+    if (aiState.busy) return;
     aiState.lastPrompt = txt; aiState.editMode = false; aiState.pinDrag = null;
     aiChatPush('user', esc(txt));
     inp.value = '';
-    var spec = aiGenerateSpec(txt, aiState.model || null);
-    if (!spec) { aiChatPush('bot', 'Не удалось разобрать описание. Уточните название, число контактов и их назначение.'); return; }
-    aiState.spec = spec;
-    var tmpl = spec.template === 'model' ? ('3D-модель ' + spec.model.filename + ', ' + aiModelSizeText(spec.model) + '; векторные контуры; распиновка — ' + (spec.model.pinViewLabel || '?') + ', вид сверху — ' + (spec.model.topViewLabel || '?') + '; ' + (spec.model.autoPins && spec.pins.length === spec.model.pinCount ? ('автоопределено гнёзд: ' + spec.model.pinCount) : (spec.model.autoPins ? ('контактов по описанию: ' + spec.pins.length + ' (найдено гнёзд: ' + spec.model.pinCount + ')') : 'гнёзда не распознаны — контакты по сетке'))) :
-      spec.template === 'ss34' ? ('макет TE 2389578-' + (spec.coding === 2 ? '2' : '1')) :
-      spec.template === 'pdm' ? ('макет ' + (spec.base === 'fury' ? 'Link G4X Fury' : 'PDM30')) : ('универсальная сетка ' + spec.rows + '×' + spec.cols);
-    aiChatPush('bot', 'Готово! Собрал компонент <b>' + esc(spec.name) + '</b> — ' + spec.pins.length + ' конт., ' + esc(tmpl) + '.\nПроверьте предпросмотр справа: обозначения и описания контактов, распиновку и вид сверху для жгутов. Нажмите «В библиотеку» или «Добавить и разместить».');
-    aiRenderPreview(spec);
+    var cfg = aiSettings();
+    if (!String(cfg.key || '').trim() || !String(cfg.base || '').trim()) {
+      aiChatPush('bot', '⚠ <b>ИИ ещё не настроен.</b> Откройте <b>«Настройки» → «ИИ-помощник — реальный ИИ (OpenAI-совместимый API)»</b> и укажите <b>Ключ API</b> и <b>Базовый URL</b> (идентификатор поставщика и модель — по желанию). <button type="button" class="btn ghost ai-open-settings" data-ai-action="opensettings">Открыть настройки</button>');
+      return;
+    }
+    aiSetSendBusy(true);
+    var thinking = aiThinkingPush();
+    var msgs = [{ role: 'system', content: aiSystemPrompt() }, { role: 'user', content: txt }];
+    aiApiRequest(msgs, { temperature: 0.2 }).then(function (j) {
+      if (thinking && thinking.parentNode) thinking.parentNode.removeChild(thinking);
+      aiSetSendBusy(false);
+      var content = aiContentFromResponse(j);
+      aiState.lastRaw = content;
+      var spec = aiExtractSpecFromText(content);
+      if (spec) {
+        aiState.spec = spec;
+        aiRenderPreview(spec);
+        aiChatPush('bot', 'Готово! ИИ вернул компонент <b>' + esc(spec.name) + '</b> — ' + spec.pins.length + ' конт., сетка ' + spec.rows + '×' + spec.cols + '.<br>Проверьте предпросмотр справа: распиновка, вид сверху и таблица контактов. Нажмите «В библиотеку» или «Добавить и разместить».');
+      } else if (content) {
+        aiChatPush('bot', esc(content).replace(/\n/g, '<br>'));
+      } else {
+        aiChatPush('bot', '⚠ ИИ вернул пустой ответ. Проверьте модель и настройки подключения.');
+      }
+    }).catch(function (err) {
+      if (thinking && thinking.parentNode) thinking.parentNode.removeChild(thinking);
+      aiSetSendBusy(false);
+      aiChatPush('bot', '⚠ <b>Ошибка запроса к ИИ:</b> ' + esc(err && err.message ? err.message : String(err)) + '<br><span class="ai-err-hint">Проверьте Ключ API, Базовый URL, идентификатор поставщика и модель в «Настройках» → «ИИ-помощник (API)».</span>');
+    });
   }
   function aiCommitSpec(spec, place) {
     if (!spec) return;
@@ -18620,6 +17587,7 @@ var cmh = e.target.closest ? e.target.closest('[data-cm-h]') : null;
   }
   function openAiModal() {
     var d = document.getElementById('aiModal'); if (!d) return;
+    aiUpdateFootNote();
     aiEnsureGreeting();
     d.hidden = false;
     setTimeout(function () { var i = document.getElementById('aiPrompt'); if (i) i.focus(); }, 60);
@@ -18630,6 +17598,12 @@ var cmh = e.target.closest ? e.target.closest('[data-cm-h]') : null;
     var btn = document.getElementById('btnAi'); if (btn) btn.addEventListener('click', openAiModal);
     var closeBtn = document.getElementById('aiClose'); if (closeBtn) closeBtn.addEventListener('click', closeAiModal);
     dlg.addEventListener('click', function (e) { if (e.target === dlg) closeAiModal(); });
+    dlg.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.preventDefault(); closeAiModal(); } });
+    var aiChatEl = document.getElementById('aiChat');
+    if (aiChatEl) aiChatEl.addEventListener('click', function (e) {
+      var b = e.target.closest ? e.target.closest('[data-ai-action="opensettings"]') : null;
+      if (b) { closeAiModal(); openSettingsModal(); }
+    });
     var send = document.getElementById('aiSend'); if (send) send.addEventListener('click', aiHandleSend);
     var clear = document.getElementById('aiClear');
     if (clear) clear.addEventListener('click', function () {
@@ -18647,30 +17621,6 @@ var cmh = e.target.closest ? e.target.closest('[data-cm-h]') : null;
     if (promptEl) promptEl.addEventListener('keydown', function (e) { if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); aiHandleSend(); } });
     dlg.querySelectorAll('[data-ai-prompt]').forEach(function (b) {
       b.addEventListener('click', function () { var p = document.getElementById('aiPrompt'); if (p) p.value = b.getAttribute('data-ai-prompt'); aiHandleSend(); });
-    });
-    /* 3D-модель: кнопка выбора файла и drag&drop в окно помощника */
-    var attach = document.getElementById('aiAttachModel'), fileInput = document.getElementById('aiModelFile'), drop = document.getElementById('aiModelDrop');
-    if (attach && fileInput) attach.addEventListener('click', function () { fileInput.value = ''; fileInput.click(); });
-    if (fileInput) fileInput.addEventListener('change', function () { var f = fileInput.files && fileInput.files[0]; if (f) aiHandleModelFile(f); });
-    dlg.addEventListener('dragover', function (e) {
-      var dt = e.dataTransfer;
-      if (dt && dt.types && Array.prototype.indexOf.call(dt.types, 'Files') >= 0) { e.preventDefault(); dt.dropEffect = 'copy'; if (drop) drop.classList.add('dragover'); }
-    });
-    dlg.addEventListener('dragleave', function (e) { if (drop && !dlg.contains(e.relatedTarget)) drop.classList.remove('dragover'); });
-    dlg.addEventListener('drop', function (e) {
-      e.preventDefault(); if (drop) drop.classList.remove('dragover');
-      var f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0]; if (f) aiHandleModelFile(f);
-    });
-    /* выбор ориентации 3D-модели: торец с контактами и верхняя сторона */
-    var orientHost = document.getElementById('aiOrient');
-    if (orientHost) orientHost.addEventListener('click', function (e) {
-      var btn = e.target.closest ? e.target.closest('[data-orient-kind]') : null;
-      if (!btn || !aiState.parsed) return;
-      if (aiState.editMode) { aiChatPush('bot', 'Сначала нажмите «Готово» в поправках — затем можно менять ориентацию (смена ориентации сбрасывает поправки).'); return; }
-      var kind = btn.getAttribute('data-orient-kind'), view = btn.getAttribute('data-orient-view');
-      if (kind !== 'pin' && kind !== 'top') return;
-      aiState.orient[kind] = view;
-      aiReanalyzeOrientation();
     });
     /* предпросмотр: поправки — перетаскивание номеров, правка таблицы, кнопки */
     var pvHost = document.getElementById('aiPreview');
@@ -18739,7 +17689,7 @@ var cmh = e.target.closest ? e.target.closest('[data-cm-h]') : null;
   })();
 
   /* История версий для окна «Что нового» — сгенерировано из CHANGELOG.md (v1.17.0) */
-  var APP_CHANGELOG_MD = "# История изменений SportWire Studio\n\nНомер версии в приложении (`APP_VERSION` в `app/js/app.js`) всегда совпадает с тегом релиза на GitHub (`vX.Y.Z`).\nРабочая версия меняется по команде владельца проекта; публикация — отдельной командой.\n\n## [1.17.0] — 2026-12-23\n\n**Крупное обновление интерфейса: главное меню, сворачиваемая левая панель, переименование контактов на канве, маркеры в ПКМ-меню, «Что нового» и другое (8 пунктов).**\n\n- **Переименование контакта на канве** — двойной клик по названию контакта в таблице компонента превращает подпись в поле ввода на месте (без окон и диалогов): Enter или клик мимо — сохранить, Esc — отменить, пусто — имя по умолчанию из библиотеки. Работает для панельных компонентов и face-карточек; имя меняется у экземпляра компонента и сразу обновляется на канве, в распиновке, подсказках, нарезке и отчётах.\n- **Маркеры в ПКМ-меню провода** — в контекстном меню провода появился раздел «Маркеры на концах»: палитра из 12 цветов, кнопка «+ Маркер» и список маркеров провода с «×». Ручные поля отступа убраны везде (меню, «Свойства», вкладка «Провода»): отступы считаются автоматически — первый маркер с небольшим отступом от края, каждый следующий сразу за предыдущим с небольшим зазором; маркеры не накладываются.\n- **Вкладка «Провода»** — убраны ценник «… ₽/м» в шапке «Текущего провода», цены на плашках сечений, текст-подсказка про маркеры и нижний текст про ПВАМ/цены. В меню «Документация» добавлен пункт «Цены», открывающий окно «Цены и наценка».\n- **«Компоненты»** — разделы «Наконечники» и «Концы проводов» стали сворачиваемыми группами (заголовок с шевроном и счётчиком; состояние запоминается, при поиске раскрыты).\n- **«Жгуты» → «Материалы жгута»** — вкладка «Все» убрана; категории «Термоусадка», «Гофра», «Обмотка» показаны сворачиваемыми строками-группами; поиск идёт по всем категориям.\n- **ПКМ по жгуту в «Жгутах»** — контекстное меню (не окно) сразу показывает свойства жгута (От, До, Длина, Ø пучка, Проводов), поле ручной длины, список материалов с отметкой текущего (клик назначает материал), «— Без материала», «Вид расчёта плетения» и «Удалить».\n- **Левая панель и главное меню** — в «Схеме», «Жгутах» и «3D» левая панель скрывается кнопкой-«язычком» (как в «Принципиальной схеме»), состояние запоминается. Кнопка с тремя полосками открывает главное меню: **Проект** (Создание, Открытие, Сохранение проекта), **Обмен** (Экспорт: PNG, PDF, Печать, файл проекта .swproj; Импорт: файл проекта, список проводов), **Отчёты** (Проверки, Спецификация, Документация: Нарезка/Сборка/Ревизии/Цены, Печать), **Приложение** (Настройки, Профиль) — с иконками, горячими клавишами, разделителями и отступами. Переехавшие в меню кнопки из шапки убраны; остались виды, ИИ-помощник, «Плетение», отмена/повтор, тема и зум.\n- **«Что нового»** — двойной клик по строке версии в окне «Настройки» открывает окно «Что нового»: подробное описание текущей версии и полная история версий из CHANGELOG.md (вшита в приложение); окно прокручивается, закрывается по Esc, крестику, клику мимо и кнопке «Закрыть».\n- Тесты: **320** браузерных + 38 Node. Добавлены проверки всех 8 пунктов (переименование контакта, авто-отступы и ПКМ-маркеры, «Цены» и отсутствие цен/текстов, сворачиваемые «Наконечники»/«Концы проводов», категории материалов жгута, ПКМ-меню жгута с назначением материала и длиной, язычок левой панели, главное меню и удалённые кнопки шапки, «Что нового» с историей версий); старые проверки обновлены под новое меню.\n\n## [1.16.0] — 2026-12-23\n\n**Маркеры на концах проводов — цветные «бирки» с отступом от края, на обоих концах, можно несколько.**\n\n- Во вкладке **«Провода»** появился блок **«Маркеры на концах»**: палитра из 12 цветов, поле **«Отступ от края»** (мм) и кнопка **«+ Маркер»**. Маркер рисуется на **обоих концах** провода (с обеих сторон) цветной поперечной меткой; отступ считается от кончика провода в миллиметрах по масштабу схемы (по умолчанию 5 мм/px → 20 мм = 4 px), маркер не наезжает на самый кончик.\n- Можно добавить **несколько маркеров** — с разными цветами и отступами (например, 20 и 45 мм). В списке под палитрой у каждого маркера — цветная точка, редактируемое поле отступа и «×» для удаления. Набор текущего провода сохраняется в настройках (`sportwire.settings.v1` → `wireMarkers`) и применяется к новым проводам (рисование, ответвление, авто-проводка, импорт, MCP `add_wire`).\n- У **выбранного провода** маркеры редактируются в «Свойствах» → секция **«Маркеры на концах»**: добавить (цвет + отступ), изменить отступ, удалить. Маркеры видны в «Схеме» и в печати/PDF; в «Жгутах», 3D и «Принципиальной схеме» не показываются.\n- MCP: `add_wire` принимает `markers: [{color, offset}]` (по умолчанию — текущий набор), `update_wire` — `markers`.\n- Тесты: +14 проверок (блок в «Проводах»; добавление 1-го и 2-го маркеров; список и сохранение в localStorage; маркеры на нарисованном проводе; 4 метки на 2 концах; цвета 2+2; отступы 20 мм → 4 px и 45 мм → 9 px; секция в «Свойствах»; добавление/удаление маркера у существующего провода; правка отступа в списке; удаление из списка) — всего **282** браузерных + 38 Node.\n\n## [1.15.0] — 2026-12-23\n\n**Выделение компонента на принципиальной схеме — белое вместо оранжевого.**\n\n- При клике по компоненту (блоку) на листе **«Принципиальной схемы»** его рамка, пунктирная рамка блока-«земли» и 4 маркера изменения размера теперь **белые** (`#ffffff`) вместо оранжевых (`#ff7a1a`). Выделение остаётся заметным за счёт тени; постоянная акцентная точка в углу блока не менялась.\n- Выделение в «Схеме», «Жгутах» и 3D-виде не менялось (белое в тёмной теме, тёмное в светлой).\n- Тесты: +4 проверки (компонент добавлен на лист принципиальной схемы; клик выделяет его белой рамкой `rgb(255, 255, 255)`; 4 белых маркера размера; в выделенном блоке нет `#ff7a1a`/`rgb(255,122,26)`, кроме постоянной акцентной точки) — всего **268** браузерных + 38 Node.\n\n## [1.14.0] — 2026-12-23\n\n**Поиск во вкладке «Устройства» — по названию, назначению и разъёму.**\n\n- Во вкладке **«Устройства»** снова показана строка поиска (подсказка «Поиск устройства…»): она фильтрует встроенные устройства (PDM30, G4X Fury) и свои — по названию, назначению и разъёму/типу разъёма. Например, «мотор» находит все устройства назначения «Мотор», «pdm» — PDM30, «gt150» — устройства с разъёмом GT150.35-3S-6.\n- Группы назначений с найденными устройствами остаются; при поиске даже свёрнутые группы раскрываются автоматически, а при отсутствии совпадений показывается «Ничего не найдено по запросу …». Очистка поиска возвращает все группы. При переходе на «Компоненты» подсказка снова «Поиск компонента».\n- Тесты: +7 проверок поиска (видимость строки и подсказка; фильтр по назначению «мотор»; по встроенному «pdm»; «Ничего не найдено»; возврат всех групп после очистки; авто-раскрытие свёрнутой группы при поиске; сброс подсказки на «Компонентах») — всего **264** браузерных + 38 Node. В `tests/run-production-e2e.ps1` виртуальный бюджет увеличен с 20 до 45 с — прогон подрос.\n\n## [1.13.0] — 2026-12-23\n\n**Свои устройства: «Фракция» → «Назначение», группы-«вкладки» по назначению, компактные иллюстрации.**\n\n- Понятие «Фракция» заменено на **«Назначение»** во всех местах: поле в окне «Создать / Изменить устройство», подзаголовок окна, свойства компонента, подсказки. Внутреннее поле данных (`fraction`) сохранено — старые устройства и проекты открываются без изменений.\n- В окне создания/изменения устройства поле **«Назначение»** дополнено **чипами существующих назначений** (из своих устройств и компонентов на схеме): клик подставляет значение. Можно ввести новое назначение — после сохранения оно становится группой в «Устройствах». Список назначений также доступен в выпадающем `datalist` поля.\n- Во вкладке **«Устройства»** свои устройства сгруппированы **по назначению** — сворачиваемые группы-«вкладки» с шевроном и счётчиком (как разделы в «Компонентах»): клик скрывает/раскрывает строки, состояние запоминается; встроенные PDM30 / G4X Fury — в группе «Встроенные».\n- **Иллюстрации устройств компактнее**: карточка — горизонтальная строка, миниатюра 56×44 слева (фото — `contain`, SVG — вписаны), название и разъём справа. Названия переносятся, а не обрезаются.\n- Тесты: +9 проверок и обновлены старые (термин «Назначение» в свойствах, группа «Мотор» у устройства; в «Устройствах» нет «Фракции»; группы с шевроном/счётчиком; сворачивание и разворачивание; миниатюра ≤ 60×50; модалка — «Назначение», чипы, подстановка, новое назначение «Питание» становится группой) — всего **257** браузерных + 38 Node, все pass.\n\n## [1.12.0] — 2026-12-23\n\n**«Нарезка», «Сборка» и «Ревизии» вынесены из вкладок правой панели в кнопку «Документы» рядом с PNG / PDF / печатью.**\n\n- В правой панели остались вкладки **«Свойства», «Проверки», «Спецификация»**.\n- Справа вверху, рядом с кнопками **PNG**, **PDF** и **печатью**, добавлена кнопка **«Документы ▾»**: открывает меню с пунктами **«Нарезка»** (лист нарезки проводов), **«Сборка»** (чек-лист сборки) и **«Ревизии»** (снимки и откат проекта). Пункт открывает соответствующую правую панель — как раньше вкладка; кнопка подсвечивается, пока открыт один из этих разделов.\n- Меню позиционируется под кнопкой (не обрезается верхней панелью), закрывается по Esc и клику мимо. Прямые кнопки «Проверки» и «Спецификация» в верхней панели работают как раньше и снимают подсветку «Документов».\n- Тесты: +9 проверок (в правой панели только props/checks/spec; кнопка «Документы» в группе PNG/PDF/печать; скрытое меню и его 3 пункта; открытие меню; «Нарезка», «Сборка», «Ревизии» через меню; возврат на «Свойства»; закрытие по Esc) — всего **248** браузерных + 38 Node, все pass.\n\n## [1.11.1] — 2026-12-23\n\n**Исправлено: черновик провода при трассировке теперь показывается выбранным цветом, сечением и полосой.**\n\n- Раньше «резиновая» линия, которая тянется от контакта при трассировке, всегда была оранжевой (`#ff7a1a`) и фиксированной толщины 2 px. Из-за этого казалось, что новый провод каждый раз «другого цвета», а сечение не меняется — хотя после завершения провод получал выбранные цвет и сечение.\n- Теперь черновик рисуется цветом «Текущего провода» (`state.wireColor`), толщиной по выбранному сечению (`strokeFor`: 0,5 → 1,6 … 2,5 → 2,9 … 25 → 7 px) и с полосой второго цвета (`color2`), оставаясь пунктирным. В светлой теме — двойная инверсия, как у настоящих проводов. На принципиальной схеме черновик связи и раньше окрашивался по цвету провода-кандидата.\n- Тесты: +3 проверки (цвет/толщина черновика, полоса у черновика, итоговый провод после завершения) — всего **239** браузерных + 38 Node, все pass.\n\n## [1.11.0] — 2026-12-23\n\n**Каталог: серии сворачиваются и разворачиваются, у каждого разъёма — мини-иллюстрация.**\n\n- Заголовки серий в каталоге («DT», «DTM», «DTP», «SUPERSEAL», «TE / Corsa» и др.) стали кнопками-«вкладками» с шевроном и счётчиком: клик сворачивает/разворачивает список разъёмов серии (`aria-expanded`, подсказка «Свернуть / Развернуть», стрелка поворачивается). Свёрнутость запоминается на сеанс; при поиске группы автоматически раскрываются.\n- В каждой строке каталога слева — маленькая иллюстрация разъёма (78×56, скруглённая рамка): те же изображения, что в палитре — цветные 3D-превью для TE / Corsa (25 из 26) и векторные виды для DT/DTM/DTP/SUPERSEAL/PDM/Fury и своих разъёмов; у 1813039-1 — векторный вид сверху. Колонка названия/характеристик и кнопка «Добавить на схему» сохранены.\n- Тесты: +7 проверок (серии — кнопки с шевроном и счётчиком, иллюстрация у каждой строки, 3D-превью DL040-20S / вектор 1813039-1, сворачивание и разворачивание TE / Corsa, поиск) — всего **236** браузерных + 38 Node, все pass.\n\n## [1.10.0] — 2026-12-23\n\n**Два режима мыши: W — подключение проводов, V — выбор и перемещение.**\n\n- **W (провода)** — работают только провода и контакты. Клик по контакту начинает провод, клик по второму контакту завершает; клик по проводу выделяет/сдвигает, двойной клик — излом, ручки изломов тянутся. На принципиальной схеме: создание связей от края блока к краю другого блока/перехода, перепривязка связи маркером-«пином» вдоль края, сдвиг связей и изломы. На жгутах: клик по узлу → клик по второму узлу/участку добавляет участок жгута (ветвление). **Компоненты, блоки и узлы жгута в W не двигаются**; в 3D W отключает перетаскивание компонентов (остаётся обзор).\n- **V (выбор)** — компоненты, блоки принципиальной схемы и узлы жгута выделяются и перетаскиваются во всех вкладках; провода/связи можно сдвигать, делать изломы и тянуть свободный конец. **Трассировка отключена**: клик по контакту не начинает провод; **перепривязка к контактам недоступна** (клик по маркеру связи идёт как выделение/перетаскивание блока). Маркеры привязки связи на листе в V не тянутся.\n- Переключение — клавишами **W** / **V** (по коду клавиши, работает в русской раскладке: Ц / М) или кликом по индикатору в статус-баре (`V · выбор` / `W · провода`). В режиме W видна подсказка проводов, курсор на канве — перекрестие. Смена режима отменяет незавершённые черновики (провод/связь/жгут).\n- Тесты: +9 проверок (режим по умолчанию, горячие клавиши и индикатор, W: компонент не двигается + провод создаётся кликами по контактам, V: компонент двигается, клик по контакту не начинает провод, сдвиг провода, излом двойным кликом) — всего **229** браузерных + 38 Node, все pass. Дополнительно проверено сценариями: принципиальная схема (движение блока, создание связи, перепривязка, излом) и жгуты (перетаскивание узла, создание участка).\n\n## [1.9.0] — 2026-12-23\n\n**Распиновка крупнее и непрозрачная, выделение — белое/чёрное, палитра TE / Corsa — по числу контактов.**\n\n- **Распиновка** (векторные контуры из 3D-модели):\n  - у всех 26 встроенных разъёмов появилась непрозрачная заливка силуэта (`vec.pinout.outer` — замкнутый контур по силуэту модели); раньше заливки не было почти ни у кого, и распиновка «просвечивала» фоном;\n  - контуры толще: внешний `4.0` (было `2.2`), внутренние `2.5` (было `1.45`, без полупрозрачности), контакты `2.6` (было `2.0`);\n  - в «Свойствах» блок распиновки растянут на всю ширину панели (+~9 %), на канве иллюстрация распиновки увеличена (0.55 → 0.68) и больше не залезает под карточку разъёма (исправлена обрезка высоты у высоких разъёмов вроде DL040-20S).\n- **Выделение и подсветка** (выбранные компоненты, провода, контакты, элементы жгута, 3D-объекты; наведение на контакт/провод): вместо оранжевого — **белое** в тёмной теме; в светлой теме автоматически инвертируется в **чёрное**. На листе принципиальной схемы (белая бумага) выделение тёмное в обеих темах. Оранжевый акцент интерфейса (вкладки, кнопки) сохранён.\n- **Палитра «Компоненты»**: общий заголовок «TE / CORSA» убран; встроенные разъёмы разложены по сворачиваемым группам-«вкладкам» по числу контактов: **2 конт.** (9), **3 конт.** (2), **4 конт.** (3), **5 конт.** (2), **6 конт.** (4), **16 конт.** (1), **20 конт.** (1), **31 конт.** (1), **34 конт.** (1), **35 конт.** (2) — всего 26. В каталоге серия «TE / Corsa» сохранена.\n- Тесты: +8 проверок (силуэты `outer` у 26, заливка/толщина/ширина распиновки, белое выделение и инверсия в светлой теме, 10 групп по числу контактов) — всего **220** браузерных + 38 Node, все pass.\n\n## [1.8.0] — 2026-12-23\n\n**3D-превью разъёмов TE / CORSA в палитре раскрашены по фото.**\n\n- Раньше рендеры были однотонными серыми; теперь у 25 разъёмов цвета, как на фото Corsa: корпус, лицевая вставка и уплотнитель. Например: TRAPEZ-5S-B — чёрный корпус и синяя вставка; MT-2S-3 / MT-2S-4 / MT-6S-3 — серый корпус, светлая вставка, оранжево-красный уплотнитель; K250-6S — светло-зелёный; SS15-4S — красная вставка и жёлтый уплотнитель; ESJ-2S — жёлтая вставка; GT150.35-3S-6 — белая вставка и фиолетовый уплотнитель; KOM1.1A-2S-1 — чёрный корпус и оранжевый уплотнитель; MP150P-3S — чёрный корпус и фиолетовый уплотнитель; DL040-20S — серый корпус и белая вставка; GET.64-6S-B — оливково-серый; TE.IR.MICRO-1A — серо-фиолетовый; MLC — белые/светло-серые; и т. д.\n- Раскраска — по геометрии: зоны определяются глубиной вдоль оси разъёма и радиусом от центра (вставка / уплотнитель / корпус), цвета взяты с фото Corsa (в STEP-моделях цвета почти белые/служебные и для этого не годятся). Светотень и блики сохранены; PNG 300×210 с прозрачным фоном — как и раньше.\n- Обновлены `isoImg` в `BUILTIN_CONNECTOR_RECORDS` (`app/js/lib.js`) и PNG в `connector-3d-previews\\`. В светлой теме цветные превью инвертируются обратно и выглядят корректно.\n- 1813039-1 без 3D-модели — остаётся векторный вид сверху (без изменений).\n- Тесты: +4 проверки насыщенности превью (K250-6S и SS15-4S — цветные, DL040-20S — серый, isoImg у всех 25) — всего **212** браузерных + 38 Node, все pass.\n\n## [1.7.0] — 2026-12-23\n\n**Светлая и тёмная темы интерфейса.**\n\n- В верхней панели — кнопка переключения темы (☀ / ☾); в «Настройки приложения» → «Оформление» → «Тема интерфейса» (Тёмная / Светлая). Выбор сохраняется в `localStorage` (`sportwire.settings.v1`, поле `theme`) и восстанавливается при запуске без «мигания» тёмной темы (ранний inline-скрипт в `<head>`); «Сбросить настройки» возвращает тёмную тему.\n- `SW.setTheme('light' | 'dark')` — программное переключение темы (для тестов и автоматизации).\n- Светлая тема: палитра инвертируется CSS-фильтром `invert(1) hue-rotate(180deg)` на `body`, поэтому перекрашивается весь интерфейс — панели, модальные окна, SVG-канва, 3D-вид, меню, тосты, поля. Фото, значки и 3D-превью (`img`, `svg image`) инвертируются обратно и остаются в оригинальных цветах. Переменные темы заданы «до-фильтровыми» значениями, чтобы после инверсии получилась задуманная светлая палитра (фон `#f4f6f9`, панели `#fff`, текст `#1a2430`).\n- На «Схеме» сохранены настоящие цвета проводов (слой проводов инвертируется дважды), в «Принципиальной схеме» — белый лист А4 (двойная инверсия доски). Печать, PDF и экспорт PNG идут без фильтра.\n- Тесты: +9 проверок темы — всего **208** браузерных + 38 Node, все pass.\n\n## [1.6.1] — 2026-12-23\n\nИсправлена ориентация 3D-превью в палитре TE / CORSA (вид с лицевой стороны вместо тыльной).\n\n- **TRAPEZ-5S-B, KOM1.1A-2S-1, MT-2S-3, MT-2S-4, DL040-20S, TS090-2S-6** — камера развёрнута на 180° вокруг вертикальной оси: теперь показывается передняя (распиновочная) часть разъёма, а не тыльная (со стороны ввода проводов).\n- **GT150.35-3S-6** — превью повёрнуто на 180° в плоскости кадра (было вверх ногами).\n- **MT-6S-3** — в присланном списке не было, но на превью также была тыльная сторона (видны круглые гнёзда под уплотнители вместо 6 квадратных гнёзд, как на фото) — тоже развёрнут на переднюю.\n- Векторные распиновки и вид сверху (`vec.pinout`, `vec.top`), а также остальные 17 3D-превью не менялись. Обновлены `isoImg` в `BUILTIN_CONNECTOR_RECORDS` и PNG в `connector-3d-previews\\`.\n- Версия поднята до 1.6.1. Тесты без изменений: **199** браузерных + 38 Node, все pass.\n\n## [1.6.0] — 2026-12-23\n\n**В палитре «TE / CORSA» вместо вида сверху — 3D-модель разъёма под углом.**\n\n- У 25 из 26 встроенных разъёмов TE / Corsa плитка в группе «TE / CORSA» (вкладка «Компоненты») теперь показывает объёмный рендер 3D-модели под углом (распиновочная сторона + глубина корпуса) вместо плоского векторного «вида сверху». Рендеры — PNG 300×210 (data-URI, поле `isoImg` в записях `BUILTIN_CONNECTOR_RECORDS`, `app/js/lib.js`); `aiModelDefFromRec` отдаёт их в `def.paletteIllo`.\n- Векторные «распиновка» и «вид сверху» (`vec.pinout`, `vec.top`) сохранены без изменений — они по-прежнему используются в свойствах, жгутах, печати и на схеме.\n- 3D-модели: 11 STEP, уже лежавших в «Скачанные фишки» + 12 STEP `c-*-3d.stp`, скачанных с Corsa (GET.64-6S-B, BD-16S, MQS-6S-A, MLC025/040III-31S/-34S/-35S-A/-35S-B, SS15-4S, TE.IR.MICRO-1A, ESJ-2S, JPTA-2S, TE187-2S) + 2 TE IGS (282762-1, 2050052-2; сохранены как STEP `.stp`). Модели лежат в `E:\\Работа с 3D\\3D Procject\\Разъемы для Sprtwier\\Скачанные фишки`.\n- Ориентация камеры для каждого разъёма подобрана автоматически: проекция HLR сверяется с его распиновкой (совпадение силуэта и внутренних кромок), поэтому 3D-вид развёрнут так же, как распиновка (1.5.1).\n- Исключение: **1813039-1** — 3D-модель для него найти не удалось (TE CAD отдаёт 403; в папке модели не было), его плитка остаётся векторным «видом сверху».\n- Тесты: +7 проверок — всего **199** браузерных + 38 Node, все pass.\n\n## [1.5.1] — 2026-12-22\n\nИсправлена ориентация новых разъёмов: **DL040-20S** и **GT150.35-3S-6** были перевёрнуты на 180° и в распиновке, и в виде сверху.\n\n- **DL040-20S** (item 856, `6189-0714.stp`): распиновка и вид сверху пересобраны из STEP в правильной ориентации; контакт 1 — в левом верхнем гнезде, 20 — в правом нижнем; нумерация по строкам сверху вниз, слева направо (1–4, 5–8, … 17–20). Размеры те же: pinout 900×913, top 240×181, 152/169 контуров.\n- **GT150.35-3S-6** (item 1128, `15397149_3D_STP.stp`): тоже перевёрнут по STEP; контакт 1 — сверху по центру, 2 и 3 — ниже (2 слева, 3 справа); pinout 900×1172, top 240×398.\n- Обновлены и файлы в папке «Скачанные фишки»: `DXF\\6189-0714.dxf`, `DXF\\15397149_3D_STP.dxf` и `DWG\\*.dwg` (r2010) перегенерированы из STEP с той же ориентацией, что и вид в приложении.\n- Встроенные данные (`BUILTIN_CONNECTOR_RECORDS` в `app/js/lib.js`) обновлены; версия поднята до 1.5.1. Тесты: +5 проверок ориентации — всего **192** браузерных + 38 Node, все pass.\n\n## [1.5.0] — 2026-12-22\n\nИтоговый релиз линейки 1.4–1.5. **Библиотека точных разъёмов TE / Corsa — штатная часть приложения**: 26 разъёмов с векторными контурами «распиновка» и «вид сверху» вшиты в код, а не хранятся в пользовательской библиотеке.\n\n### Встроенная библиотека разъёмов (26 + «Дополнительный PDM»)\n- **Данные в коде**: `BUILTIN_CONNECTOR_RECORDS` в `app/js/lib.js`; регистрация — `registerBuiltinConnectors()` в `app/js/app.js` при старте, до загрузки пользовательской библиотеки. Разъёмы доступны на любом ПК, в веб-версии и в новом профиле без `custom-types.json`.\n  - TE: `282762-1`, `1813039-1`, `2050052-2`.\n  - Corsa/TE: `GET.64-6S-B`, `BD-16S`, `MQS-6S-A`, `SS15-4S`, `ESJ-2S`, `JPTA-2S`, `TE187-2S`, `TE.IR.MICRO-1A`, `MLC025/040III-31S`, `-34S`, `-35S-A`, `-35S-B`.\n  - Corsa: `MT-2S-4`, `MP150P-3S`, `MT-6S-3`, `MT-2S-3`, `TS090-2S-6`, `TRAPEZ-5S-B`, `GT150-2S-2`, `K250-6S`, `KOM1.1A-2S-1`, `GT150.35-3S-6` (item 1128, 3 конт., STEP 15397149), `DL040-20S` (item 856, 20 конт., STEP 6189-0714).\n  - «Дополнительный PDM» (68 конт., раздел «Управление») — тоже встроен.\n- **Палитра**: группа **«TE / CORSA»** (26) в разделе «Соединитель»; у встроенных разъёмов нет кнопок ✎ и ×. Пользовательские разъёмы по-прежнему живут в «Свои соединители» и в `custom-types.json`.\n- **Каталог и MCP**: серия «TE / Corsa», `custom: false`; id (`custom_*`) сохранены — старые проекты открываются без изменений. В `custom-types.json` встроенные разъёмы не пишутся.\n- **Контуры**: только видимые кромки (HLR из STEP → DXF, мм 1:1); у каждого разъёма отдельные «распиновка — лицевая сторона» и «вид сверху — для жгутов»; контакты расставлены по гнёздам, нумерация — по корпусу/чертежу (GT150.35 — 1–3, DL040 — 20 гнёзд с нумерацией сверху вниз, слева направо).\n\n### Переименование и свои устройства (из 1.4.0)\n- **Переименовать компонент** — кнопка «✎ Переименовать…» в свойствах: обозначение (ref) и наименование (name), без влияния на другие экземпляры.\n- **Переименовать свой тип** — ✎ на плитке в «Свои соединители»: название типа в палитре/каталоге и у экземпляров.\n- **Свои устройства** — вкладка «Устройства» → «+ Создать устройство»: название, фракция, фото, разъём; карточки в «Своих устройствах», редактирование/удаление, хранение в `custom-devices.json`. Клик или перетаскивание добавляет компонент с именем, фото и фракцией.\n\n### Прочее\n- 1.4.1 — промежуточный релиз с тем же составом встроенной библиотеки; 1.5.0 закрепляет её как штатную часть приложения.\n- **Тесты**: 187 браузерных проверок + 38 Node-тестов материалов жгутов — все pass.\n\n## [1.4.1] — 2026-12-22\n\nТочные разъёмы TE / Corsa стали **встроенной частью приложения**, а не пользовательской библиотекой.\n\n- **26 разъёмов TE / Corsa в коде**: данные (`BUILTIN_CONNECTOR_RECORDS` в `app/js/lib.js`) регистрируются при старте (`registerBuiltinConnectors()` в `app/js/app.js`) до загрузки пользовательской библиотеки, поэтому доступны на любом ПК, в веб-версии и в новом профиле без `custom-types.json`.\n  - TE: `282762-1`, `1813039-1`, `2050052-2`.\n  - Corsa/TE: `GET.64-6S-B`, `BD-16S`, `MQS-6S-A`, `SS15-4S`, `ESJ-2S`, `JPTA-2S`, `TE187-2S`, `TE.IR.MICRO-1A`, `MLC025/040III-31S`, `-34S`, `-35S-A`, `-35S-B`.\n  - Corsa: `MT-2S-4`, `MP150P-3S`, `MT-6S-3`, `MT-2S-3`, `TS090-2S-6`, `TRAPEZ-5S-B`, `GT150-2S-2`, `K250-6S`, `KOM1.1A-2S-1`.\n  - Новые в 1.4.1: `GT150.35-3S-6` (item 1128, 3 конт., STEP 15397149) и `DL040-20S` (item 856, 20 конт., STEP 6189-0714) — контуры из DXF (HLR, только видимые кромки), нумерация по корпусу/чертежу.\n  - Вместе с ними встроен и «Дополнительный PDM» (68 конт., управление) — он больше не считается пользовательским.\n- **Палитра**: новая группа **«TE / CORSA»** (26 разъёмов) в разделе «Соединитель»; свои (пользовательские) разъёмы по-прежнему попадают в «Свои соединители». У встроенных разъёмов нет кнопок ✎ и × — их нельзя переименовать или удалить как пользовательские; id (`custom_*`) сохранены, поэтому старые проекты открываются без изменений.\n- **Каталог**: встроенные разъёмы показываются с серией «TE / Corsa» и признаком `custom: false`; MCP-инструмент `list_catalog` возвращает их так же.\n- **Хранилище**: встроенные разъёмы не записываются в `custom-types.json`; файл теперь пуст (`[]`) — данные приходят из кода. Резервная копия прежнего файла лежит в рабочей папке (`backup-before-builtin-connectors/custom-types.json.bak`). Свои устройства (`custom-devices.json`) остались пользовательскими.\n- **Тесты**: +6 браузерных проверок (26 встроенных, отсутствие `custom`, группа «TE / CORSA», отсутствие ✎/×, добавление на схему, отсутствие записи в localStorage) — всего **187**; Node-тесты 38.\n\n## [1.4.0] — 2026-12-22\n\nРедактирование и свои устройства: переименование компонентов, собственные устройства (фото, фракция, разъём), библиотека точных разъёмов.\n\n### Переименование\n- **Компонент на схеме**: кнопка «✎ Переименовать…» в свойствах выбранного компонента открывает диалог «Переименовать компонент» — позиционное обозначение (ref) и наименование (name). Меняются только у выбранного экземпляра, остальные компоненты того же типа не затрагиваются; изменение отменяется через историю (Ctrl+Z).\n- **Свой тип в библиотеке**: у плиток в разделе «Свои соединители» появился значок ✎ — диалог «Переименовать компонент» меняет название типа в палитре/каталоге и у экземпляров, у которых имя пустое или совпадало со старым; сохраняется в `custom-types.json`.\n\n### Свои устройства\n- Вкладка **«Устройства»** → кнопка **«+ Создать устройство»**: название, **фракция** (свободный текст с подсказками из уже введённых), **фото** (прикрепляется и показывается миниатюрой) и **разъём из компонентов** (список всех разъёмов библиотеки).\n- Созданное устройство появляется в разделе **«Свои устройства»** карточкой: фото/иллюстрация, название, подпись «Фракция: … · <разъём> · N конт.», кнопки ✎ (изменить) и × (удалить, с подтверждением вторым нажатием).\n- Клик по карточке или перетаскивание на канву добавляет компонент выбранного разъёма с именем устройства, фото (`showPhoto`) и фракцией (`faction`); в свойствах показываются «Фракция» и фото, доступно «Переименовать…».\n- Свои устройства хранятся в `localStorage` и в файле `custom-devices.json` (`%LOCALAPPDATA%\\SportWire\\store`) — переживают перезапуск и доступны как обычные компоненты (провода, жгуты, BOM, MCP).\n- Демо-устройства на вкладке (PDM30, G4X Fury) остались на месте; список разъёмов для устройства — все «Соединители» библиотеки, включая свои.\n\n### Библиотека точных разъёмов\n- В хранилище пользовательских типов (`custom-types.json`) — **24 разъёма** с векторными контурами, снятыми с оригинальных чертежей/моделей, вместо прежних макетов:\n  - TE: `282762-1`, `1813039-1`, `2050052-2`;\n  - Corsa/TE (DXF CVM): `GET.64-6S-B`, `BD-16S`, `MQS-6S-A`, `SS15-4S`, `ESJ-2S`, `JPTA-2S`, `TE187-2S`, `TE.IR.MICRO-1A`, `MLC025/040III-31S`, `-34S`, `-35S-A`, `-35S-B`;\n  - Corsa/STEP (HLR-проекция): `MT-2S-4`, `MP150P-3S`, `MT-6S-3`, `MT-2S-3`, `TS090-2S-6`, `TRAPEZ-5S-B`, `GT150-2S-2`, `K250-6S`, `KOM1.1A-2S-1`.\n- У каждого разъёма — отдельные векторные **«распиновка» (лицевая сторона)** и **«вид сверху» (для жгутов)**; только видимые кромки (без скрытых линий). Контакты расставлены по фактическим гнёздам, подписи — по номерам на корпусе либо по порядку «сверху вниз, слева направо»; для MP150P-3S — A/B/C.\n- Удалены 13 приблизительных макетов, для которых нет точного контура (BAK-6S, RFW-3S-3, HX090-3S-5, SSD-3S-1, TS090-3S-3, SB50-RED, 58W-2S-3, H4-3S-1, FEP28-6S, 090II-4S-1, 250.ARM-4S, 090II-2S-1, 58M-2S-2).\n- Известное ограничение: у `TE187-2S` «вид сверху» пока остаётся старой заглушкой (DXF 176146-2 недоступен в веб-архиве).\n\n### Тесты\n- Браузерные проверки: +13 (переименование типа и компонента, создание/сохранение/добавление устройства, фракция и фото в свойствах) — всего **181**; Node-тесты материалов жгутов — 38 (без изменений).\n\n## [1.3.0] — 2026-12-21\n\nРелиз включает три этапа развития: производственный пакет, форму жгута 1:1 и совместную работу (ревизии, чек-лист сборки, HTML-отчёт, каталог разъёмов, MCP-сервер).\n\n### Производственный пакет\n- **Спецификация (BOM 2.0)**: комплектующие (корпус/устройство) и контакты разъёмов по числу занятых пинов; провод ПВАМ по метражу с закупкой и мин. заказом; материалы жгутов по метражу; наценка; итог. Окно **«Цены и наценка»**: цены провода, материалов, комплектующих и контактов, зачистка, дата прайса, наценка — хранятся в проекте.\n- **Вкладка «Нарезка»**: каждый провод — метка, откуда → куда, сечение, цвет, длина (с запасом), зачистка с двух сторон; сводка по сечениям; экспорт CSV нарезки.\n- **PDF-пакет / печать**: окно выбора листов (текущий вид, лист «Жгуты», спецификация, нарезка), титульный блок (проект, обозначение, лист / листов, дата, автор, масштаб/запас, стадия), A4 альбомная; длинные таблицы разбиваются на страницы; настройки сохраняются в проекте.\n- **Расширенные проверки (DRC)**: сечение провода вне диапазона контакта (DEUTSCH DT 0,5–2,5 / DTM 0,5–1,0 / DTP 2,0–6,0 мм²), провод с несуществующим контактом или сам на себя, нулевая длина, жгут без проводов / без материала, не задана цена провода, материала или комплектующих, материал назначен при включённом плетении. Клик по пункту переводит на нужный вид и выбирает объект.\n- **Импорт списка проводов** из CSV/TSV/XLSX: «От» + «До» (`X1:3` или отдельные колонки «Пин от»/«Пин до»), «Сечение», «Цвет», «Метка»; предпросмотр, создание недостающих разъёмов, пропуск дублей и ошибок с причинами.\n- **CSV-экспорт** расширен: комплектующие, провод, материалы, жгуты, перечень проводов, лист нарезки.\n- **Тесты**: `tests/production.e2e.html` + `tests/run-production-e2e.ps1` (браузерные проверки в headless Edge); сценарии вынесены в `tests/production.e2e.js`, страница собирается `tests/build-e2e.py`.\n\n### Форма жгута (этап 2)\n- **Форма жгута 1:1**: режим «Показывать форму жгута 1:1» в свойствах жгута. Каждая логическая цепочка строится с реальной длиной (ручной или по геометрии) и реальным наружным диаметром пучка; изгибы скругляются (радиус — авто 2,2 Ø или заданный, мм); узлы — габариты разъёмов и метки BP/сросток; подписи «Ж1 · длина · Ø · материал». Форма раскладывается по панелям A4 280×190 мм (поле 280×170 + подвал 20 мм) с метками A1, B1…; формат листа выбирается — A4, A3 (400×270), A2 (560×380).\n- **Печать/PDF 1:1**: отдельные листы `fb-sheet` в PDF-пакете — 1 мм формы = 1 мм на печати (PDF-хост получает размер страницы в мм, поля 0; печать — 100 % без масштабирования). Лист формы добавляется после спецификации и нарезки с сквозной нумерацией; в подвале — проект, панель, лист / листов, дата, автор, «масштаб 1:1». Для A3/A2 форма выводится отдельным PDF; в окне «PDF / печать» показывается количество листов формы.\n- **Сечение и подбор покрытия**: по числу и сечению проводов считается наружный диаметр упаковки жил (концентрическая укладка), заполнение и площадь; в свойствах жгута — раздел «Сечение и покрытие»: оценка назначенного материала и список всех покрытий с подходящим типоразмером и кнопкой «Назначить». Гофра ПВХ/ПП/ПА/с разрезом — по внутреннему Ø (8–50 / 8–40 / 8–50), термоусадка 2:1, 3:1, 4:1 — по коэффициенту усадки (до усадки ≥ пучка, после — не больше пучка), «Кобра» — 4–30 мм. В DRC добавлено предупреждение «Материал жгута не подходит по диаметру пучка».\n- **Длины с учётом посадки контакта и бэкшелла**: поля «Посадка контакта, мм/конец» и «Вход в бэкшелл, мм/конец»; добавка прибавляется к длине каждого провода за каждый конец, приходящий в контакт компонента (после запаса %), учитывается в спецификации, нарезке, CSV, BOM и расчёте плетения.\n- **Тесты**: +43 браузерные проверки этапа 2 (подбор типоразмеров, диаметр пучка, добавки к длине, раскладка формы, панели, PDF-листы, форматы A4/A3/A2, инспектор, DRC) — всего 93 проверки; Node-тесты 38.\n\n### Совместная работа и сборка (этап 3)\n- **Ревизии-снапшоты**: вкладка «Ревизии» — именованный снимок проекта (до 40 на проект, в localStorage офлайн), список с датой/составом, сравнение с текущим состоянием (добавленные, удалённые, изменённые компоненты, провода, участки/длины/материалы жгутов, цены, название, автомобиль, автор), откат с подтверждением и автоснимком «Авто перед откатом», удаление с подтверждением.\n- **Чек-лист сборки**: вкладка «Сборка» — 7 этапов (Нарезка проводов, Зачистка концов, Обжим контактов, Вставка в колодки, Сборка жгутов, Прозвонка, Финальная проверка); пункты строятся автоматически из нарезки (метка, сечение, цвет, длина, зачистка), занятых контактов разъёмов, жгутов (длина, число жил, Ø, материал) и проверок; отметки «сделано» хранятся в проекте (`project.buildCheck`), прогресс в числе и %, «Скрыть выполненные», «Сбросить отметки», отдельный лист PDF «Чек-лист сборки» (включён в общий PDF-пакет).\n- **HTML-отчёт для пересылки**: кнопка «HTML-отчёт» в окне «PDF / печать» — автономный статичный HTML (текущая раскладка или схема, лист «Жгуты», спецификация, нарезка, чек-лист), с шапкой (проект, автор, дата, состав, итог BOM, число замечаний) и пометкой «только для просмотра»; открывается в любом браузере, печатается, не требует сервера; лист «Жгуты» не дублируется при экспорте из режима жгутов.\n- **Каталог разъёмов и контактов**: окно «Каталог…» в палитре — встроенные серии DT, DTM, DTP, TE SuperSeal, PDM, Fury и свои разъёмы: число контактов, допустимый диапазон сечения, поиск, «Добавить на схему» (автоподбор свободного места); импорт своих разъёмов из JSON или CSV (колонки name, prefix, pins, series, gaugeMin, gaugeMax, rows, cols), шаблон JSON; характеристики сохраняются в своей библиотеке и участвуют в DRC.\n- **MCP-сервер** `tools/sportwire-mcp.js` (stdio JSON-RPC 2.0, без зависимостей): файловый мост C#-хоста (%LOCALAPPDATA%\\SportWire\\mcp) → `window.__SW_MCP` → `window.SW`; 21 инструмент: project_summary, list_components, list_wires, list_bundles, run_checks, get_bom, get_cut_list, add_wire, update_wire, delete_wire, import_wire_list, create_revision, list_revisions, restore_revision, delete_revision, checklist_get, checklist_toggle, formboard_info, set_meta, list_catalog, add_component. CLI `--status/--list/--call`, инструкция — `MCP.md`.\n- **Прочее**: заголовок и дата на печатных листах «Жгуты» и «Схема» вынесены в отдельную полосу над раскладкой (не наезжают на верхний узел), габарит листа жгутов учитывает иллюстрацию распиновки `showPin`.\n- **Тесты**: +75 браузерных проверок этапа 3 (ревизии: создание/сравнение/откат/удаление, чек-лист и PDF, HTML-отчёт, каталог и импорт, MCP: initialize/list/call и все инструменты) — всего 168; Node-тесты 38; MCP-мост проверен на живом exe через stdio JSON-RPC.\n\n## [1.2.0] — 2026-12-21\n\nПервый релиз с отображением версии в приложении (тег `v1.2.0`). Включает всё, что готовилось под 1.1.0 (отдельный релиз 1.1.0 не публиковался), плюс исправления P1/P2 и инфраструктуру:\n\n- **Материалы жгутов в спецификации, CSV и печати**: колонка «Материал», сводка «Материалы жгутов» по метрам, материал в строках ведомости печати.\n- **Канва**: метка материала у подписи длины жгута (`11,41 м · Кобра`); толщина жгута с материалом совпадает с толщиной плетения; материалы печатаются независимо от тумблера «Показывать плетение».\n- **Доступность**: шапка карточки материала — отдельная кнопка (`role=button`), клики по описанию её не сворачивают; «Назначить выбранным жгутам» работает с клавиатуры (Enter/Space).\n- **Экспорт**: PNG/PDF/печать на листе жгутов не требуют компонентов; `clipPath` печати с префиксом `hmatp-` (нет дублей id с живой канвой).\n- **Инфраструктура**: `sync.ps1`, `backup.ps1`, `tests/harness-materials.test.js` (38 тестов), GitHub Actions `release.yml` (сборка exe по тегу и прикрепление к релизу), этот CHANGELOG.\n\n### Добавлено\n- **Импорт STEP** (`.stp` / `.step`): разбор рёбер, дуг и замкнутых контуров; распиновка определяется и спереди, и с тыла (для C-316372-6 — по 24 контакта).\n- **Векторные контуры разъёма** в распиновке и виде сверху (SVG-пути вместо растровых изображений 3D‑модели); контуры контактов одного размера; вид сверху — наружный силуэт и видимые элементы верхней стороны.\n- **Ручные поправки**: число контактов, сетка «ряды × колонки», перетаскивание номеров по гнёздам, добавление/удаление контакта, правка обозначений, цветов, описаний; сброс поправок.\n- **Разворот пинов**: кнопка «⇄ Развернуть пины» — зеркалит распиновку и переключает счёт номеров «слева направо» ↔ «справа налево» (в предпросмотре ИИ, в свойствах компонента, в «Жгутах»).\n- **Жгуты — материалы**: добавлена спиральная обмотка **«Кобра»**; материалы назначаются одному или нескольким выбранным жгутам (Shift+клик) — в свойствах и кнопкой в карточке материала; при выключенном «Показывать плетение на жгутах» материал рисуется на канве (термоусадка, гофра, «Кобра»); метка материала у подписи длины жгута; материал учитывается в спецификации, CSV и отчёте печати.\n- **Версия в приложении**: статус-бар (`v1.2.0`), окно «Настройки», заголовок окна, свойства exe (`FileVersion 1.2.0.0`/`ProductVersion 1.2.0`), `window.SW.version`.\n- Инфраструктура: `sync.ps1` (синхронизация веб‑версии), `backup.ps1` (резервная копия по версиям), `tests/harness-materials.test.js`, GitHub Actions (сборка exe по тегу `v*`).\n\n### Изменено\n- В материалах жгутов удалены **клеммы** (все наконечники и гильзы) и **цветная термоусадка**; вкладки материалов: «Все / Термоусадка / Гофра / Обмотка».\n- Толщина жгута с материалом совпадает с толщиной плетения; клик по описанию карточки материала больше не сворачивает её; кнопка «Назначить выбранным жгутам» работает с клавиатуры.\n- Экспорт PNG/PDF/печать на листе жгутов не требуют наличия компонентов.\n\n### Исправлено\n- Распиновка STEP: парные контуры карманов объединяются в один контакт; отсеиваются технологические контуры (защёлки, крепёж).\n- Вид сверху STEP: силуэт строится объединением проекций петель; скрытые линии не рисуются.\n- Дублирование `id` clipPath между живой канвой и печатью (префикс `hmatp-`).\n- Клавиатурная активация кнопки «Назначить выбранным жгутам» (Enter/Space перехватывались карточкой).\n\n## [1.0.0] — 2026-12-18 (опубликован на GitHub)\n\n- Первый публичный релиз: схема соединений, жгуты, принципиальная схема, 3D‑вид, ИИ‑помощник (PDM30 / Link Fury / TE 2389578‑1/‑2), импорт STL/OBJ/GLB, выбор ориентации модели.\n- Веб‑версия на GitHub Pages (`docs/` и корень репозитория), `SportWire.exe` в Releases.\n";
+  var APP_CHANGELOG_MD = "# История изменений SportWire Studio\n\nНомер версии в приложении (`APP_VERSION` в `app/js/app.js`) всегда совпадает с тегом релиза на GitHub (`vX.Y.Z`).\nРабочая версия меняется по команде владельца проекта; публикация — отдельной командой.\n\n## [1.18.0] — 2026-12-25\n\n**ИИ-помощник теперь настоящий: подключение к OpenAI-совместимому API. Старый офлайн-генератор и импорт 3D-моделей удалены.**\n\n- **Реальный ИИ вместо локального генератора** — «ИИ-помощник» отправляет описание компонента в выбранную нейросеть (`{Базовый URL}/chat/completions`, формат OpenAI: `Authorization: Bearer <ключ>`, заголовок `X-Provider-Id`) и разбирает JSON-ответ в спецификацию компонента: название, префикс, категория, контакты (описания, цвета, роли), сетка рядов/колонок. Предпросмотр распиновки, вида сверху и таблицы контактов строится как раньше; «В библиотеку» / «Добавить и разместить» добавляют компонент. На обычный вопрос ИИ отвечает текстом в чате; ошибки API показываются понятным сообщением с подсказкой.\n- **Настройки ИИ** — в «Настройках» новая секция «ИИ-помощник — реальный ИИ (OpenAI-совместимый API)»: **Ключ API**, **Базовый URL**, **Идентификатор поставщика**, **Модель**; пресеты поставщиков (openai, deepseek, openrouter, groq, mistral, gemini, together, ollama, lmstudio) подставляют URL и модель; кнопки «Подставить URL и модель» и «Проверить подключение». Значения сохраняются локально (`sportwire.settings.v1`); ключ никуда не отправляется, кроме указанного URL. В окне ИИ показывается текущий статус («ИИ: модель · URL»).\n- **Удалено** — локальный офлайн-генератор «ИИ-помощник» (шаблоны PDM/Link/TE и разбор описания по словам), загрузка 3D-моделей (STL/OBJ/GLB/STEP) в окне помощника, выбор ориентации и ручные поправки распиновки по 3D-модели. Встроенные векторные контуры разъёмов (26 встроенных типов) сохранены.\n- **HTTP-мост хоста** — новый метод `httpJson` в Windows-приложении выполняет POST-запросы к API из C# (в обход CORS WebView2) с тайм-аутом 120 с; в веб-версии используется `fetch`.\n- Тесты: **336** браузерных + 38 Node (+16 проверок: окно ИИ без офлайн-генератора/3D, поля настроек ИИ и пресеты поставщиков, сохранение, «Проверить подключение», запрос `{URL}/chat/completions` с `Authorization: Bearer` и `X-Provider-Id`, разбор JSON-ответа и предпросмотр, добавление компонента в библиотеку, текстовый ответ, ошибка API 401, подсказка без ключа).\n\n## [1.17.0] — 2026-12-23\n\n**Крупное обновление интерфейса: главное меню, сворачиваемая левая панель, переименование контактов на канве, маркеры в ПКМ-меню, «Что нового» и другое (8 пунктов).**\n\n- **Переименование контакта на канве** — двойной клик по названию контакта в таблице компонента превращает подпись в поле ввода на месте (без окон и диалогов): Enter или клик мимо — сохранить, Esc — отменить, пусто — имя по умолчанию из библиотеки. Работает для панельных компонентов и face-карточек; имя меняется у экземпляра компонента и сразу обновляется на канве, в распиновке, подсказках, нарезке и отчётах.\n- **Маркеры в ПКМ-меню провода** — в контекстном меню провода появился раздел «Маркеры на концах»: палитра из 12 цветов, кнопка «+ Маркер» и список маркеров провода с «×». Ручные поля отступа убраны везде (меню, «Свойства», вкладка «Провода»): отступы считаются автоматически — первый маркер с небольшим отступом от края, каждый следующий сразу за предыдущим с небольшим зазором; маркеры не накладываются.\n- **Вкладка «Провода»** — убраны ценник «… ₽/м» в шапке «Текущего провода», цены на плашках сечений, текст-подсказка про маркеры и нижний текст про ПВАМ/цены. В меню «Документация» добавлен пункт «Цены», открывающий окно «Цены и наценка».\n- **«Компоненты»** — разделы «Наконечники» и «Концы проводов» стали сворачиваемыми группами (заголовок с шевроном и счётчиком; состояние запоминается, при поиске раскрыты).\n- **«Жгуты» → «Материалы жгута»** — вкладка «Все» убрана; категории «Термоусадка», «Гофра», «Обмотка» показаны сворачиваемыми строками-группами; поиск идёт по всем категориям.\n- **ПКМ по жгуту в «Жгутах»** — контекстное меню (не окно) сразу показывает свойства жгута (От, До, Длина, Ø пучка, Проводов), поле ручной длины, список материалов с отметкой текущего (клик назначает материал), «— Без материала», «Вид расчёта плетения» и «Удалить».\n- **Левая панель и главное меню** — в «Схеме», «Жгутах» и «3D» левая панель скрывается кнопкой-«язычком» (как в «Принципиальной схеме»), состояние запоминается. Кнопка с тремя полосками открывает главное меню: **Проект** (Создание, Открытие, Сохранение проекта), **Обмен** (Экспорт: PNG, PDF, Печать, файл проекта .swproj; Импорт: файл проекта, список проводов), **Отчёты** (Проверки, Спецификация, Документация: Нарезка/Сборка/Ревизии/Цены, Печать), **Приложение** (Настройки, Профиль) — с иконками, горячими клавишами, разделителями и отступами. Переехавшие в меню кнопки из шапки убраны; остались виды, ИИ-помощник, «Плетение», отмена/повтор, тема и зум.\n- **«Что нового»** — двойной клик по строке версии в окне «Настройки» открывает окно «Что нового»: подробное описание текущей версии и полная история версий из CHANGELOG.md (вшита в приложение); окно прокручивается, закрывается по Esc, крестику, клику мимо и кнопке «Закрыть».\n- Тесты: **320** браузерных + 38 Node. Добавлены проверки всех 8 пунктов (переименование контакта, авто-отступы и ПКМ-маркеры, «Цены» и отсутствие цен/текстов, сворачиваемые «Наконечники»/«Концы проводов», категории материалов жгута, ПКМ-меню жгута с назначением материала и длиной, язычок левой панели, главное меню и удалённые кнопки шапки, «Что нового» с историей версий); старые проверки обновлены под новое меню.\n\n## [1.16.0] — 2026-12-23\n\n**Маркеры на концах проводов — цветные «бирки» с отступом от края, на обоих концах, можно несколько.**\n\n- Во вкладке **«Провода»** появился блок **«Маркеры на концах»**: палитра из 12 цветов, поле **«Отступ от края»** (мм) и кнопка **«+ Маркер»**. Маркер рисуется на **обоих концах** провода (с обеих сторон) цветной поперечной меткой; отступ считается от кончика провода в миллиметрах по масштабу схемы (по умолчанию 5 мм/px → 20 мм = 4 px), маркер не наезжает на самый кончик.\n- Можно добавить **несколько маркеров** — с разными цветами и отступами (например, 20 и 45 мм). В списке под палитрой у каждого маркера — цветная точка, редактируемое поле отступа и «×» для удаления. Набор текущего провода сохраняется в настройках (`sportwire.settings.v1` → `wireMarkers`) и применяется к новым проводам (рисование, ответвление, авто-проводка, импорт, MCP `add_wire`).\n- У **выбранного провода** маркеры редактируются в «Свойствах» → секция **«Маркеры на концах»**: добавить (цвет + отступ), изменить отступ, удалить. Маркеры видны в «Схеме» и в печати/PDF; в «Жгутах», 3D и «Принципиальной схеме» не показываются.\n- MCP: `add_wire` принимает `markers: [{color, offset}]` (по умолчанию — текущий набор), `update_wire` — `markers`.\n- Тесты: +14 проверок (блок в «Проводах»; добавление 1-го и 2-го маркеров; список и сохранение в localStorage; маркеры на нарисованном проводе; 4 метки на 2 концах; цвета 2+2; отступы 20 мм → 4 px и 45 мм → 9 px; секция в «Свойствах»; добавление/удаление маркера у существующего провода; правка отступа в списке; удаление из списка) — всего **282** браузерных + 38 Node.\n\n## [1.15.0] — 2026-12-23\n\n**Выделение компонента на принципиальной схеме — белое вместо оранжевого.**\n\n- При клике по компоненту (блоку) на листе **«Принципиальной схемы»** его рамка, пунктирная рамка блока-«земли» и 4 маркера изменения размера теперь **белые** (`#ffffff`) вместо оранжевых (`#ff7a1a`). Выделение остаётся заметным за счёт тени; постоянная акцентная точка в углу блока не менялась.\n- Выделение в «Схеме», «Жгутах» и 3D-виде не менялось (белое в тёмной теме, тёмное в светлой).\n- Тесты: +4 проверки (компонент добавлен на лист принципиальной схемы; клик выделяет его белой рамкой `rgb(255, 255, 255)`; 4 белых маркера размера; в выделенном блоке нет `#ff7a1a`/`rgb(255,122,26)`, кроме постоянной акцентной точки) — всего **268** браузерных + 38 Node.\n\n## [1.14.0] — 2026-12-23\n\n**Поиск во вкладке «Устройства» — по названию, назначению и разъёму.**\n\n- Во вкладке **«Устройства»** снова показана строка поиска (подсказка «Поиск устройства…»): она фильтрует встроенные устройства (PDM30, G4X Fury) и свои — по названию, назначению и разъёму/типу разъёма. Например, «мотор» находит все устройства назначения «Мотор», «pdm» — PDM30, «gt150» — устройства с разъёмом GT150.35-3S-6.\n- Группы назначений с найденными устройствами остаются; при поиске даже свёрнутые группы раскрываются автоматически, а при отсутствии совпадений показывается «Ничего не найдено по запросу …». Очистка поиска возвращает все группы. При переходе на «Компоненты» подсказка снова «Поиск компонента».\n- Тесты: +7 проверок поиска (видимость строки и подсказка; фильтр по назначению «мотор»; по встроенному «pdm»; «Ничего не найдено»; возврат всех групп после очистки; авто-раскрытие свёрнутой группы при поиске; сброс подсказки на «Компонентах») — всего **264** браузерных + 38 Node. В `tests/run-production-e2e.ps1` виртуальный бюджет увеличен с 20 до 45 с — прогон подрос.\n\n## [1.13.0] — 2026-12-23\n\n**Свои устройства: «Фракция» → «Назначение», группы-«вкладки» по назначению, компактные иллюстрации.**\n\n- Понятие «Фракция» заменено на **«Назначение»** во всех местах: поле в окне «Создать / Изменить устройство», подзаголовок окна, свойства компонента, подсказки. Внутреннее поле данных (`fraction`) сохранено — старые устройства и проекты открываются без изменений.\n- В окне создания/изменения устройства поле **«Назначение»** дополнено **чипами существующих назначений** (из своих устройств и компонентов на схеме): клик подставляет значение. Можно ввести новое назначение — после сохранения оно становится группой в «Устройствах». Список назначений также доступен в выпадающем `datalist` поля.\n- Во вкладке **«Устройства»** свои устройства сгруппированы **по назначению** — сворачиваемые группы-«вкладки» с шевроном и счётчиком (как разделы в «Компонентах»): клик скрывает/раскрывает строки, состояние запоминается; встроенные PDM30 / G4X Fury — в группе «Встроенные».\n- **Иллюстрации устройств компактнее**: карточка — горизонтальная строка, миниатюра 56×44 слева (фото — `contain`, SVG — вписаны), название и разъём справа. Названия переносятся, а не обрезаются.\n- Тесты: +9 проверок и обновлены старые (термин «Назначение» в свойствах, группа «Мотор» у устройства; в «Устройствах» нет «Фракции»; группы с шевроном/счётчиком; сворачивание и разворачивание; миниатюра ≤ 60×50; модалка — «Назначение», чипы, подстановка, новое назначение «Питание» становится группой) — всего **257** браузерных + 38 Node, все pass.\n\n## [1.12.0] — 2026-12-23\n\n**«Нарезка», «Сборка» и «Ревизии» вынесены из вкладок правой панели в кнопку «Документы» рядом с PNG / PDF / печатью.**\n\n- В правой панели остались вкладки **«Свойства», «Проверки», «Спецификация»**.\n- Справа вверху, рядом с кнопками **PNG**, **PDF** и **печатью**, добавлена кнопка **«Документы ▾»**: открывает меню с пунктами **«Нарезка»** (лист нарезки проводов), **«Сборка»** (чек-лист сборки) и **«Ревизии»** (снимки и откат проекта). Пункт открывает соответствующую правую панель — как раньше вкладка; кнопка подсвечивается, пока открыт один из этих разделов.\n- Меню позиционируется под кнопкой (не обрезается верхней панелью), закрывается по Esc и клику мимо. Прямые кнопки «Проверки» и «Спецификация» в верхней панели работают как раньше и снимают подсветку «Документов».\n- Тесты: +9 проверок (в правой панели только props/checks/spec; кнопка «Документы» в группе PNG/PDF/печать; скрытое меню и его 3 пункта; открытие меню; «Нарезка», «Сборка», «Ревизии» через меню; возврат на «Свойства»; закрытие по Esc) — всего **248** браузерных + 38 Node, все pass.\n\n## [1.11.1] — 2026-12-23\n\n**Исправлено: черновик провода при трассировке теперь показывается выбранным цветом, сечением и полосой.**\n\n- Раньше «резиновая» линия, которая тянется от контакта при трассировке, всегда была оранжевой (`#ff7a1a`) и фиксированной толщины 2 px. Из-за этого казалось, что новый провод каждый раз «другого цвета», а сечение не меняется — хотя после завершения провод получал выбранные цвет и сечение.\n- Теперь черновик рисуется цветом «Текущего провода» (`state.wireColor`), толщиной по выбранному сечению (`strokeFor`: 0,5 → 1,6 … 2,5 → 2,9 … 25 → 7 px) и с полосой второго цвета (`color2`), оставаясь пунктирным. В светлой теме — двойная инверсия, как у настоящих проводов. На принципиальной схеме черновик связи и раньше окрашивался по цвету провода-кандидата.\n- Тесты: +3 проверки (цвет/толщина черновика, полоса у черновика, итоговый провод после завершения) — всего **239** браузерных + 38 Node, все pass.\n\n## [1.11.0] — 2026-12-23\n\n**Каталог: серии сворачиваются и разворачиваются, у каждого разъёма — мини-иллюстрация.**\n\n- Заголовки серий в каталоге («DT», «DTM», «DTP», «SUPERSEAL», «TE / Corsa» и др.) стали кнопками-«вкладками» с шевроном и счётчиком: клик сворачивает/разворачивает список разъёмов серии (`aria-expanded`, подсказка «Свернуть / Развернуть», стрелка поворачивается). Свёрнутость запоминается на сеанс; при поиске группы автоматически раскрываются.\n- В каждой строке каталога слева — маленькая иллюстрация разъёма (78×56, скруглённая рамка): те же изображения, что в палитре — цветные 3D-превью для TE / Corsa (25 из 26) и векторные виды для DT/DTM/DTP/SUPERSEAL/PDM/Fury и своих разъёмов; у 1813039-1 — векторный вид сверху. Колонка названия/характеристик и кнопка «Добавить на схему» сохранены.\n- Тесты: +7 проверок (серии — кнопки с шевроном и счётчиком, иллюстрация у каждой строки, 3D-превью DL040-20S / вектор 1813039-1, сворачивание и разворачивание TE / Corsa, поиск) — всего **236** браузерных + 38 Node, все pass.\n\n## [1.10.0] — 2026-12-23\n\n**Два режима мыши: W — подключение проводов, V — выбор и перемещение.**\n\n- **W (провода)** — работают только провода и контакты. Клик по контакту начинает провод, клик по второму контакту завершает; клик по проводу выделяет/сдвигает, двойной клик — излом, ручки изломов тянутся. На принципиальной схеме: создание связей от края блока к краю другого блока/перехода, перепривязка связи маркером-«пином» вдоль края, сдвиг связей и изломы. На жгутах: клик по узлу → клик по второму узлу/участку добавляет участок жгута (ветвление). **Компоненты, блоки и узлы жгута в W не двигаются**; в 3D W отключает перетаскивание компонентов (остаётся обзор).\n- **V (выбор)** — компоненты, блоки принципиальной схемы и узлы жгута выделяются и перетаскиваются во всех вкладках; провода/связи можно сдвигать, делать изломы и тянуть свободный конец. **Трассировка отключена**: клик по контакту не начинает провод; **перепривязка к контактам недоступна** (клик по маркеру связи идёт как выделение/перетаскивание блока). Маркеры привязки связи на листе в V не тянутся.\n- Переключение — клавишами **W** / **V** (по коду клавиши, работает в русской раскладке: Ц / М) или кликом по индикатору в статус-баре (`V · выбор` / `W · провода`). В режиме W видна подсказка проводов, курсор на канве — перекрестие. Смена режима отменяет незавершённые черновики (провод/связь/жгут).\n- Тесты: +9 проверок (режим по умолчанию, горячие клавиши и индикатор, W: компонент не двигается + провод создаётся кликами по контактам, V: компонент двигается, клик по контакту не начинает провод, сдвиг провода, излом двойным кликом) — всего **229** браузерных + 38 Node, все pass. Дополнительно проверено сценариями: принципиальная схема (движение блока, создание связи, перепривязка, излом) и жгуты (перетаскивание узла, создание участка).\n\n## [1.9.0] — 2026-12-23\n\n**Распиновка крупнее и непрозрачная, выделение — белое/чёрное, палитра TE / Corsa — по числу контактов.**\n\n- **Распиновка** (векторные контуры из 3D-модели):\n  - у всех 26 встроенных разъёмов появилась непрозрачная заливка силуэта (`vec.pinout.outer` — замкнутый контур по силуэту модели); раньше заливки не было почти ни у кого, и распиновка «просвечивала» фоном;\n  - контуры толще: внешний `4.0` (было `2.2`), внутренние `2.5` (было `1.45`, без полупрозрачности), контакты `2.6` (было `2.0`);\n  - в «Свойствах» блок распиновки растянут на всю ширину панели (+~9 %), на канве иллюстрация распиновки увеличена (0.55 → 0.68) и больше не залезает под карточку разъёма (исправлена обрезка высоты у высоких разъёмов вроде DL040-20S).\n- **Выделение и подсветка** (выбранные компоненты, провода, контакты, элементы жгута, 3D-объекты; наведение на контакт/провод): вместо оранжевого — **белое** в тёмной теме; в светлой теме автоматически инвертируется в **чёрное**. На листе принципиальной схемы (белая бумага) выделение тёмное в обеих темах. Оранжевый акцент интерфейса (вкладки, кнопки) сохранён.\n- **Палитра «Компоненты»**: общий заголовок «TE / CORSA» убран; встроенные разъёмы разложены по сворачиваемым группам-«вкладкам» по числу контактов: **2 конт.** (9), **3 конт.** (2), **4 конт.** (3), **5 конт.** (2), **6 конт.** (4), **16 конт.** (1), **20 конт.** (1), **31 конт.** (1), **34 конт.** (1), **35 конт.** (2) — всего 26. В каталоге серия «TE / Corsa» сохранена.\n- Тесты: +8 проверок (силуэты `outer` у 26, заливка/толщина/ширина распиновки, белое выделение и инверсия в светлой теме, 10 групп по числу контактов) — всего **220** браузерных + 38 Node, все pass.\n\n## [1.8.0] — 2026-12-23\n\n**3D-превью разъёмов TE / CORSA в палитре раскрашены по фото.**\n\n- Раньше рендеры были однотонными серыми; теперь у 25 разъёмов цвета, как на фото Corsa: корпус, лицевая вставка и уплотнитель. Например: TRAPEZ-5S-B — чёрный корпус и синяя вставка; MT-2S-3 / MT-2S-4 / MT-6S-3 — серый корпус, светлая вставка, оранжево-красный уплотнитель; K250-6S — светло-зелёный; SS15-4S — красная вставка и жёлтый уплотнитель; ESJ-2S — жёлтая вставка; GT150.35-3S-6 — белая вставка и фиолетовый уплотнитель; KOM1.1A-2S-1 — чёрный корпус и оранжевый уплотнитель; MP150P-3S — чёрный корпус и фиолетовый уплотнитель; DL040-20S — серый корпус и белая вставка; GET.64-6S-B — оливково-серый; TE.IR.MICRO-1A — серо-фиолетовый; MLC — белые/светло-серые; и т. д.\n- Раскраска — по геометрии: зоны определяются глубиной вдоль оси разъёма и радиусом от центра (вставка / уплотнитель / корпус), цвета взяты с фото Corsa (в STEP-моделях цвета почти белые/служебные и для этого не годятся). Светотень и блики сохранены; PNG 300×210 с прозрачным фоном — как и раньше.\n- Обновлены `isoImg` в `BUILTIN_CONNECTOR_RECORDS` (`app/js/lib.js`) и PNG в `connector-3d-previews\\`. В светлой теме цветные превью инвертируются обратно и выглядят корректно.\n- 1813039-1 без 3D-модели — остаётся векторный вид сверху (без изменений).\n- Тесты: +4 проверки насыщенности превью (K250-6S и SS15-4S — цветные, DL040-20S — серый, isoImg у всех 25) — всего **212** браузерных + 38 Node, все pass.\n\n## [1.7.0] — 2026-12-23\n\n**Светлая и тёмная темы интерфейса.**\n\n- В верхней панели — кнопка переключения темы (☀ / ☾); в «Настройки приложения» → «Оформление» → «Тема интерфейса» (Тёмная / Светлая). Выбор сохраняется в `localStorage` (`sportwire.settings.v1`, поле `theme`) и восстанавливается при запуске без «мигания» тёмной темы (ранний inline-скрипт в `<head>`); «Сбросить настройки» возвращает тёмную тему.\n- `SW.setTheme('light' | 'dark')` — программное переключение темы (для тестов и автоматизации).\n- Светлая тема: палитра инвертируется CSS-фильтром `invert(1) hue-rotate(180deg)` на `body`, поэтому перекрашивается весь интерфейс — панели, модальные окна, SVG-канва, 3D-вид, меню, тосты, поля. Фото, значки и 3D-превью (`img`, `svg image`) инвертируются обратно и остаются в оригинальных цветах. Переменные темы заданы «до-фильтровыми» значениями, чтобы после инверсии получилась задуманная светлая палитра (фон `#f4f6f9`, панели `#fff`, текст `#1a2430`).\n- На «Схеме» сохранены настоящие цвета проводов (слой проводов инвертируется дважды), в «Принципиальной схеме» — белый лист А4 (двойная инверсия доски). Печать, PDF и экспорт PNG идут без фильтра.\n- Тесты: +9 проверок темы — всего **208** браузерных + 38 Node, все pass.\n\n## [1.6.1] — 2026-12-23\n\nИсправлена ориентация 3D-превью в палитре TE / CORSA (вид с лицевой стороны вместо тыльной).\n\n- **TRAPEZ-5S-B, KOM1.1A-2S-1, MT-2S-3, MT-2S-4, DL040-20S, TS090-2S-6** — камера развёрнута на 180° вокруг вертикальной оси: теперь показывается передняя (распиновочная) часть разъёма, а не тыльная (со стороны ввода проводов).\n- **GT150.35-3S-6** — превью повёрнуто на 180° в плоскости кадра (было вверх ногами).\n- **MT-6S-3** — в присланном списке не было, но на превью также была тыльная сторона (видны круглые гнёзда под уплотнители вместо 6 квадратных гнёзд, как на фото) — тоже развёрнут на переднюю.\n- Векторные распиновки и вид сверху (`vec.pinout`, `vec.top`), а также остальные 17 3D-превью не менялись. Обновлены `isoImg` в `BUILTIN_CONNECTOR_RECORDS` и PNG в `connector-3d-previews\\`.\n- Версия поднята до 1.6.1. Тесты без изменений: **199** браузерных + 38 Node, все pass.\n\n## [1.6.0] — 2026-12-23\n\n**В палитре «TE / CORSA» вместо вида сверху — 3D-модель разъёма под углом.**\n\n- У 25 из 26 встроенных разъёмов TE / Corsa плитка в группе «TE / CORSA» (вкладка «Компоненты») теперь показывает объёмный рендер 3D-модели под углом (распиновочная сторона + глубина корпуса) вместо плоского векторного «вида сверху». Рендеры — PNG 300×210 (data-URI, поле `isoImg` в записях `BUILTIN_CONNECTOR_RECORDS`, `app/js/lib.js`); `aiModelDefFromRec` отдаёт их в `def.paletteIllo`.\n- Векторные «распиновка» и «вид сверху» (`vec.pinout`, `vec.top`) сохранены без изменений — они по-прежнему используются в свойствах, жгутах, печати и на схеме.\n- 3D-модели: 11 STEP, уже лежавших в «Скачанные фишки» + 12 STEP `c-*-3d.stp`, скачанных с Corsa (GET.64-6S-B, BD-16S, MQS-6S-A, MLC025/040III-31S/-34S/-35S-A/-35S-B, SS15-4S, TE.IR.MICRO-1A, ESJ-2S, JPTA-2S, TE187-2S) + 2 TE IGS (282762-1, 2050052-2; сохранены как STEP `.stp`). Модели лежат в `E:\\Работа с 3D\\3D Procject\\Разъемы для Sprtwier\\Скачанные фишки`.\n- Ориентация камеры для каждого разъёма подобрана автоматически: проекция HLR сверяется с его распиновкой (совпадение силуэта и внутренних кромок), поэтому 3D-вид развёрнут так же, как распиновка (1.5.1).\n- Исключение: **1813039-1** — 3D-модель для него найти не удалось (TE CAD отдаёт 403; в папке модели не было), его плитка остаётся векторным «видом сверху».\n- Тесты: +7 проверок — всего **199** браузерных + 38 Node, все pass.\n\n## [1.5.1] — 2026-12-22\n\nИсправлена ориентация новых разъёмов: **DL040-20S** и **GT150.35-3S-6** были перевёрнуты на 180° и в распиновке, и в виде сверху.\n\n- **DL040-20S** (item 856, `6189-0714.stp`): распиновка и вид сверху пересобраны из STEP в правильной ориентации; контакт 1 — в левом верхнем гнезде, 20 — в правом нижнем; нумерация по строкам сверху вниз, слева направо (1–4, 5–8, … 17–20). Размеры те же: pinout 900×913, top 240×181, 152/169 контуров.\n- **GT150.35-3S-6** (item 1128, `15397149_3D_STP.stp`): тоже перевёрнут по STEP; контакт 1 — сверху по центру, 2 и 3 — ниже (2 слева, 3 справа); pinout 900×1172, top 240×398.\n- Обновлены и файлы в папке «Скачанные фишки»: `DXF\\6189-0714.dxf`, `DXF\\15397149_3D_STP.dxf` и `DWG\\*.dwg` (r2010) перегенерированы из STEP с той же ориентацией, что и вид в приложении.\n- Встроенные данные (`BUILTIN_CONNECTOR_RECORDS` в `app/js/lib.js`) обновлены; версия поднята до 1.5.1. Тесты: +5 проверок ориентации — всего **192** браузерных + 38 Node, все pass.\n\n## [1.5.0] — 2026-12-22\n\nИтоговый релиз линейки 1.4–1.5. **Библиотека точных разъёмов TE / Corsa — штатная часть приложения**: 26 разъёмов с векторными контурами «распиновка» и «вид сверху» вшиты в код, а не хранятся в пользовательской библиотеке.\n\n### Встроенная библиотека разъёмов (26 + «Дополнительный PDM»)\n- **Данные в коде**: `BUILTIN_CONNECTOR_RECORDS` в `app/js/lib.js`; регистрация — `registerBuiltinConnectors()` в `app/js/app.js` при старте, до загрузки пользовательской библиотеки. Разъёмы доступны на любом ПК, в веб-версии и в новом профиле без `custom-types.json`.\n  - TE: `282762-1`, `1813039-1`, `2050052-2`.\n  - Corsa/TE: `GET.64-6S-B`, `BD-16S`, `MQS-6S-A`, `SS15-4S`, `ESJ-2S`, `JPTA-2S`, `TE187-2S`, `TE.IR.MICRO-1A`, `MLC025/040III-31S`, `-34S`, `-35S-A`, `-35S-B`.\n  - Corsa: `MT-2S-4`, `MP150P-3S`, `MT-6S-3`, `MT-2S-3`, `TS090-2S-6`, `TRAPEZ-5S-B`, `GT150-2S-2`, `K250-6S`, `KOM1.1A-2S-1`, `GT150.35-3S-6` (item 1128, 3 конт., STEP 15397149), `DL040-20S` (item 856, 20 конт., STEP 6189-0714).\n  - «Дополнительный PDM» (68 конт., раздел «Управление») — тоже встроен.\n- **Палитра**: группа **«TE / CORSA»** (26) в разделе «Соединитель»; у встроенных разъёмов нет кнопок ✎ и ×. Пользовательские разъёмы по-прежнему живут в «Свои соединители» и в `custom-types.json`.\n- **Каталог и MCP**: серия «TE / Corsa», `custom: false`; id (`custom_*`) сохранены — старые проекты открываются без изменений. В `custom-types.json` встроенные разъёмы не пишутся.\n- **Контуры**: только видимые кромки (HLR из STEP → DXF, мм 1:1); у каждого разъёма отдельные «распиновка — лицевая сторона» и «вид сверху — для жгутов»; контакты расставлены по гнёздам, нумерация — по корпусу/чертежу (GT150.35 — 1–3, DL040 — 20 гнёзд с нумерацией сверху вниз, слева направо).\n\n### Переименование и свои устройства (из 1.4.0)\n- **Переименовать компонент** — кнопка «✎ Переименовать…» в свойствах: обозначение (ref) и наименование (name), без влияния на другие экземпляры.\n- **Переименовать свой тип** — ✎ на плитке в «Свои соединители»: название типа в палитре/каталоге и у экземпляров.\n- **Свои устройства** — вкладка «Устройства» → «+ Создать устройство»: название, фракция, фото, разъём; карточки в «Своих устройствах», редактирование/удаление, хранение в `custom-devices.json`. Клик или перетаскивание добавляет компонент с именем, фото и фракцией.\n\n### Прочее\n- 1.4.1 — промежуточный релиз с тем же составом встроенной библиотеки; 1.5.0 закрепляет её как штатную часть приложения.\n- **Тесты**: 187 браузерных проверок + 38 Node-тестов материалов жгутов — все pass.\n\n## [1.4.1] — 2026-12-22\n\nТочные разъёмы TE / Corsa стали **встроенной частью приложения**, а не пользовательской библиотекой.\n\n- **26 разъёмов TE / Corsa в коде**: данные (`BUILTIN_CONNECTOR_RECORDS` в `app/js/lib.js`) регистрируются при старте (`registerBuiltinConnectors()` в `app/js/app.js`) до загрузки пользовательской библиотеки, поэтому доступны на любом ПК, в веб-версии и в новом профиле без `custom-types.json`.\n  - TE: `282762-1`, `1813039-1`, `2050052-2`.\n  - Corsa/TE: `GET.64-6S-B`, `BD-16S`, `MQS-6S-A`, `SS15-4S`, `ESJ-2S`, `JPTA-2S`, `TE187-2S`, `TE.IR.MICRO-1A`, `MLC025/040III-31S`, `-34S`, `-35S-A`, `-35S-B`.\n  - Corsa: `MT-2S-4`, `MP150P-3S`, `MT-6S-3`, `MT-2S-3`, `TS090-2S-6`, `TRAPEZ-5S-B`, `GT150-2S-2`, `K250-6S`, `KOM1.1A-2S-1`.\n  - Новые в 1.4.1: `GT150.35-3S-6` (item 1128, 3 конт., STEP 15397149) и `DL040-20S` (item 856, 20 конт., STEP 6189-0714) — контуры из DXF (HLR, только видимые кромки), нумерация по корпусу/чертежу.\n  - Вместе с ними встроен и «Дополнительный PDM» (68 конт., управление) — он больше не считается пользовательским.\n- **Палитра**: новая группа **«TE / CORSA»** (26 разъёмов) в разделе «Соединитель»; свои (пользовательские) разъёмы по-прежнему попадают в «Свои соединители». У встроенных разъёмов нет кнопок ✎ и × — их нельзя переименовать или удалить как пользовательские; id (`custom_*`) сохранены, поэтому старые проекты открываются без изменений.\n- **Каталог**: встроенные разъёмы показываются с серией «TE / Corsa» и признаком `custom: false`; MCP-инструмент `list_catalog` возвращает их так же.\n- **Хранилище**: встроенные разъёмы не записываются в `custom-types.json`; файл теперь пуст (`[]`) — данные приходят из кода. Резервная копия прежнего файла лежит в рабочей папке (`backup-before-builtin-connectors/custom-types.json.bak`). Свои устройства (`custom-devices.json`) остались пользовательскими.\n- **Тесты**: +6 браузерных проверок (26 встроенных, отсутствие `custom`, группа «TE / CORSA», отсутствие ✎/×, добавление на схему, отсутствие записи в localStorage) — всего **187**; Node-тесты 38.\n\n## [1.4.0] — 2026-12-22\n\nРедактирование и свои устройства: переименование компонентов, собственные устройства (фото, фракция, разъём), библиотека точных разъёмов.\n\n### Переименование\n- **Компонент на схеме**: кнопка «✎ Переименовать…» в свойствах выбранного компонента открывает диалог «Переименовать компонент» — позиционное обозначение (ref) и наименование (name). Меняются только у выбранного экземпляра, остальные компоненты того же типа не затрагиваются; изменение отменяется через историю (Ctrl+Z).\n- **Свой тип в библиотеке**: у плиток в разделе «Свои соединители» появился значок ✎ — диалог «Переименовать компонент» меняет название типа в палитре/каталоге и у экземпляров, у которых имя пустое или совпадало со старым; сохраняется в `custom-types.json`.\n\n### Свои устройства\n- Вкладка **«Устройства»** → кнопка **«+ Создать устройство»**: название, **фракция** (свободный текст с подсказками из уже введённых), **фото** (прикрепляется и показывается миниатюрой) и **разъём из компонентов** (список всех разъёмов библиотеки).\n- Созданное устройство появляется в разделе **«Свои устройства»** карточкой: фото/иллюстрация, название, подпись «Фракция: … · <разъём> · N конт.», кнопки ✎ (изменить) и × (удалить, с подтверждением вторым нажатием).\n- Клик по карточке или перетаскивание на канву добавляет компонент выбранного разъёма с именем устройства, фото (`showPhoto`) и фракцией (`faction`); в свойствах показываются «Фракция» и фото, доступно «Переименовать…».\n- Свои устройства хранятся в `localStorage` и в файле `custom-devices.json` (`%LOCALAPPDATA%\\SportWire\\store`) — переживают перезапуск и доступны как обычные компоненты (провода, жгуты, BOM, MCP).\n- Демо-устройства на вкладке (PDM30, G4X Fury) остались на месте; список разъёмов для устройства — все «Соединители» библиотеки, включая свои.\n\n### Библиотека точных разъёмов\n- В хранилище пользовательских типов (`custom-types.json`) — **24 разъёма** с векторными контурами, снятыми с оригинальных чертежей/моделей, вместо прежних макетов:\n  - TE: `282762-1`, `1813039-1`, `2050052-2`;\n  - Corsa/TE (DXF CVM): `GET.64-6S-B`, `BD-16S`, `MQS-6S-A`, `SS15-4S`, `ESJ-2S`, `JPTA-2S`, `TE187-2S`, `TE.IR.MICRO-1A`, `MLC025/040III-31S`, `-34S`, `-35S-A`, `-35S-B`;\n  - Corsa/STEP (HLR-проекция): `MT-2S-4`, `MP150P-3S`, `MT-6S-3`, `MT-2S-3`, `TS090-2S-6`, `TRAPEZ-5S-B`, `GT150-2S-2`, `K250-6S`, `KOM1.1A-2S-1`.\n- У каждого разъёма — отдельные векторные **«распиновка» (лицевая сторона)** и **«вид сверху» (для жгутов)**; только видимые кромки (без скрытых линий). Контакты расставлены по фактическим гнёздам, подписи — по номерам на корпусе либо по порядку «сверху вниз, слева направо»; для MP150P-3S — A/B/C.\n- Удалены 13 приблизительных макетов, для которых нет точного контура (BAK-6S, RFW-3S-3, HX090-3S-5, SSD-3S-1, TS090-3S-3, SB50-RED, 58W-2S-3, H4-3S-1, FEP28-6S, 090II-4S-1, 250.ARM-4S, 090II-2S-1, 58M-2S-2).\n- Известное ограничение: у `TE187-2S` «вид сверху» пока остаётся старой заглушкой (DXF 176146-2 недоступен в веб-архиве).\n\n### Тесты\n- Браузерные проверки: +13 (переименование типа и компонента, создание/сохранение/добавление устройства, фракция и фото в свойствах) — всего **181**; Node-тесты материалов жгутов — 38 (без изменений).\n\n## [1.3.0] — 2026-12-21\n\nРелиз включает три этапа развития: производственный пакет, форму жгута 1:1 и совместную работу (ревизии, чек-лист сборки, HTML-отчёт, каталог разъёмов, MCP-сервер).\n\n### Производственный пакет\n- **Спецификация (BOM 2.0)**: комплектующие (корпус/устройство) и контакты разъёмов по числу занятых пинов; провод ПВАМ по метражу с закупкой и мин. заказом; материалы жгутов по метражу; наценка; итог. Окно **«Цены и наценка»**: цены провода, материалов, комплектующих и контактов, зачистка, дата прайса, наценка — хранятся в проекте.\n- **Вкладка «Нарезка»**: каждый провод — метка, откуда → куда, сечение, цвет, длина (с запасом), зачистка с двух сторон; сводка по сечениям; экспорт CSV нарезки.\n- **PDF-пакет / печать**: окно выбора листов (текущий вид, лист «Жгуты», спецификация, нарезка), титульный блок (проект, обозначение, лист / листов, дата, автор, масштаб/запас, стадия), A4 альбомная; длинные таблицы разбиваются на страницы; настройки сохраняются в проекте.\n- **Расширенные проверки (DRC)**: сечение провода вне диапазона контакта (DEUTSCH DT 0,5–2,5 / DTM 0,5–1,0 / DTP 2,0–6,0 мм²), провод с несуществующим контактом или сам на себя, нулевая длина, жгут без проводов / без материала, не задана цена провода, материала или комплектующих, материал назначен при включённом плетении. Клик по пункту переводит на нужный вид и выбирает объект.\n- **Импорт списка проводов** из CSV/TSV/XLSX: «От» + «До» (`X1:3` или отдельные колонки «Пин от»/«Пин до»), «Сечение», «Цвет», «Метка»; предпросмотр, создание недостающих разъёмов, пропуск дублей и ошибок с причинами.\n- **CSV-экспорт** расширен: комплектующие, провод, материалы, жгуты, перечень проводов, лист нарезки.\n- **Тесты**: `tests/production.e2e.html` + `tests/run-production-e2e.ps1` (браузерные проверки в headless Edge); сценарии вынесены в `tests/production.e2e.js`, страница собирается `tests/build-e2e.py`.\n\n### Форма жгута (этап 2)\n- **Форма жгута 1:1**: режим «Показывать форму жгута 1:1» в свойствах жгута. Каждая логическая цепочка строится с реальной длиной (ручной или по геометрии) и реальным наружным диаметром пучка; изгибы скругляются (радиус — авто 2,2 Ø или заданный, мм); узлы — габариты разъёмов и метки BP/сросток; подписи «Ж1 · длина · Ø · материал». Форма раскладывается по панелям A4 280×190 мм (поле 280×170 + подвал 20 мм) с метками A1, B1…; формат листа выбирается — A4, A3 (400×270), A2 (560×380).\n- **Печать/PDF 1:1**: отдельные листы `fb-sheet` в PDF-пакете — 1 мм формы = 1 мм на печати (PDF-хост получает размер страницы в мм, поля 0; печать — 100 % без масштабирования). Лист формы добавляется после спецификации и нарезки с сквозной нумерацией; в подвале — проект, панель, лист / листов, дата, автор, «масштаб 1:1». Для A3/A2 форма выводится отдельным PDF; в окне «PDF / печать» показывается количество листов формы.\n- **Сечение и подбор покрытия**: по числу и сечению проводов считается наружный диаметр упаковки жил (концентрическая укладка), заполнение и площадь; в свойствах жгута — раздел «Сечение и покрытие»: оценка назначенного материала и список всех покрытий с подходящим типоразмером и кнопкой «Назначить». Гофра ПВХ/ПП/ПА/с разрезом — по внутреннему Ø (8–50 / 8–40 / 8–50), термоусадка 2:1, 3:1, 4:1 — по коэффициенту усадки (до усадки ≥ пучка, после — не больше пучка), «Кобра» — 4–30 мм. В DRC добавлено предупреждение «Материал жгута не подходит по диаметру пучка».\n- **Длины с учётом посадки контакта и бэкшелла**: поля «Посадка контакта, мм/конец» и «Вход в бэкшелл, мм/конец»; добавка прибавляется к длине каждого провода за каждый конец, приходящий в контакт компонента (после запаса %), учитывается в спецификации, нарезке, CSV, BOM и расчёте плетения.\n- **Тесты**: +43 браузерные проверки этапа 2 (подбор типоразмеров, диаметр пучка, добавки к длине, раскладка формы, панели, PDF-листы, форматы A4/A3/A2, инспектор, DRC) — всего 93 проверки; Node-тесты 38.\n\n### Совместная работа и сборка (этап 3)\n- **Ревизии-снапшоты**: вкладка «Ревизии» — именованный снимок проекта (до 40 на проект, в localStorage офлайн), список с датой/составом, сравнение с текущим состоянием (добавленные, удалённые, изменённые компоненты, провода, участки/длины/материалы жгутов, цены, название, автомобиль, автор), откат с подтверждением и автоснимком «Авто перед откатом», удаление с подтверждением.\n- **Чек-лист сборки**: вкладка «Сборка» — 7 этапов (Нарезка проводов, Зачистка концов, Обжим контактов, Вставка в колодки, Сборка жгутов, Прозвонка, Финальная проверка); пункты строятся автоматически из нарезки (метка, сечение, цвет, длина, зачистка), занятых контактов разъёмов, жгутов (длина, число жил, Ø, материал) и проверок; отметки «сделано» хранятся в проекте (`project.buildCheck`), прогресс в числе и %, «Скрыть выполненные», «Сбросить отметки», отдельный лист PDF «Чек-лист сборки» (включён в общий PDF-пакет).\n- **HTML-отчёт для пересылки**: кнопка «HTML-отчёт» в окне «PDF / печать» — автономный статичный HTML (текущая раскладка или схема, лист «Жгуты», спецификация, нарезка, чек-лист), с шапкой (проект, автор, дата, состав, итог BOM, число замечаний) и пометкой «только для просмотра»; открывается в любом браузере, печатается, не требует сервера; лист «Жгуты» не дублируется при экспорте из режима жгутов.\n- **Каталог разъёмов и контактов**: окно «Каталог…» в палитре — встроенные серии DT, DTM, DTP, TE SuperSeal, PDM, Fury и свои разъёмы: число контактов, допустимый диапазон сечения, поиск, «Добавить на схему» (автоподбор свободного места); импорт своих разъёмов из JSON или CSV (колонки name, prefix, pins, series, gaugeMin, gaugeMax, rows, cols), шаблон JSON; характеристики сохраняются в своей библиотеке и участвуют в DRC.\n- **MCP-сервер** `tools/sportwire-mcp.js` (stdio JSON-RPC 2.0, без зависимостей): файловый мост C#-хоста (%LOCALAPPDATA%\\SportWire\\mcp) → `window.__SW_MCP` → `window.SW`; 21 инструмент: project_summary, list_components, list_wires, list_bundles, run_checks, get_bom, get_cut_list, add_wire, update_wire, delete_wire, import_wire_list, create_revision, list_revisions, restore_revision, delete_revision, checklist_get, checklist_toggle, formboard_info, set_meta, list_catalog, add_component. CLI `--status/--list/--call`, инструкция — `MCP.md`.\n- **Прочее**: заголовок и дата на печатных листах «Жгуты» и «Схема» вынесены в отдельную полосу над раскладкой (не наезжают на верхний узел), габарит листа жгутов учитывает иллюстрацию распиновки `showPin`.\n- **Тесты**: +75 браузерных проверок этапа 3 (ревизии: создание/сравнение/откат/удаление, чек-лист и PDF, HTML-отчёт, каталог и импорт, MCP: initialize/list/call и все инструменты) — всего 168; Node-тесты 38; MCP-мост проверен на живом exe через stdio JSON-RPC.\n\n## [1.2.0] — 2026-12-21\n\nПервый релиз с отображением версии в приложении (тег `v1.2.0`). Включает всё, что готовилось под 1.1.0 (отдельный релиз 1.1.0 не публиковался), плюс исправления P1/P2 и инфраструктуру:\n\n- **Материалы жгутов в спецификации, CSV и печати**: колонка «Материал», сводка «Материалы жгутов» по метрам, материал в строках ведомости печати.\n- **Канва**: метка материала у подписи длины жгута (`11,41 м · Кобра`); толщина жгута с материалом совпадает с толщиной плетения; материалы печатаются независимо от тумблера «Показывать плетение».\n- **Доступность**: шапка карточки материала — отдельная кнопка (`role=button`), клики по описанию её не сворачивают; «Назначить выбранным жгутам» работает с клавиатуры (Enter/Space).\n- **Экспорт**: PNG/PDF/печать на листе жгутов не требуют компонентов; `clipPath` печати с префиксом `hmatp-` (нет дублей id с живой канвой).\n- **Инфраструктура**: `sync.ps1`, `backup.ps1`, `tests/harness-materials.test.js` (38 тестов), GitHub Actions `release.yml` (сборка exe по тегу и прикрепление к релизу), этот CHANGELOG.\n\n### Добавлено\n- **Импорт STEP** (`.stp` / `.step`): разбор рёбер, дуг и замкнутых контуров; распиновка определяется и спереди, и с тыла (для C-316372-6 — по 24 контакта).\n- **Векторные контуры разъёма** в распиновке и виде сверху (SVG-пути вместо растровых изображений 3D‑модели); контуры контактов одного размера; вид сверху — наружный силуэт и видимые элементы верхней стороны.\n- **Ручные поправки**: число контактов, сетка «ряды × колонки», перетаскивание номеров по гнёздам, добавление/удаление контакта, правка обозначений, цветов, описаний; сброс поправок.\n- **Разворот пинов**: кнопка «⇄ Развернуть пины» — зеркалит распиновку и переключает счёт номеров «слева направо» ↔ «справа налево» (в предпросмотре ИИ, в свойствах компонента, в «Жгутах»).\n- **Жгуты — материалы**: добавлена спиральная обмотка **«Кобра»**; материалы назначаются одному или нескольким выбранным жгутам (Shift+клик) — в свойствах и кнопкой в карточке материала; при выключенном «Показывать плетение на жгутах» материал рисуется на канве (термоусадка, гофра, «Кобра»); метка материала у подписи длины жгута; материал учитывается в спецификации, CSV и отчёте печати.\n- **Версия в приложении**: статус-бар (`v1.2.0`), окно «Настройки», заголовок окна, свойства exe (`FileVersion 1.2.0.0`/`ProductVersion 1.2.0`), `window.SW.version`.\n- Инфраструктура: `sync.ps1` (синхронизация веб‑версии), `backup.ps1` (резервная копия по версиям), `tests/harness-materials.test.js`, GitHub Actions (сборка exe по тегу `v*`).\n\n### Изменено\n- В материалах жгутов удалены **клеммы** (все наконечники и гильзы) и **цветная термоусадка**; вкладки материалов: «Все / Термоусадка / Гофра / Обмотка».\n- Толщина жгута с материалом совпадает с толщиной плетения; клик по описанию карточки материала больше не сворачивает её; кнопка «Назначить выбранным жгутам» работает с клавиатуры.\n- Экспорт PNG/PDF/печать на листе жгутов не требуют наличия компонентов.\n\n### Исправлено\n- Распиновка STEP: парные контуры карманов объединяются в один контакт; отсеиваются технологические контуры (защёлки, крепёж).\n- Вид сверху STEP: силуэт строится объединением проекций петель; скрытые линии не рисуются.\n- Дублирование `id` clipPath между живой канвой и печатью (префикс `hmatp-`).\n- Клавиатурная активация кнопки «Назначить выбранным жгутам» (Enter/Space перехватывались карточкой).\n\n## [1.0.0] — 2026-12-18 (опубликован на GitHub)\n\n- Первый публичный релиз: схема соединений, жгуты, принципиальная схема, 3D‑вид, ИИ‑помощник (PDM30 / Link Fury / TE 2389578‑1/‑2), импорт STL/OBJ/GLB, выбор ориентации модели.\n- Веб‑версия на GitHub Pages (`docs/` и корень репозитория), `SportWire.exe` в Releases.\n";
 
   /* ===================== v1.17.0: окно «Что нового» (двойной клик по версии в «Настройках») ===================== */
   function mdInlineHtml(str) {

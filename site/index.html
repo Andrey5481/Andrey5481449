@@ -38,7 +38,7 @@
       <button class="view-btn" data-view="3d">3D</button>
     </div>
     <button class="btn ghost harness-only braid-top-btn" id="btnBraid" title="Расчёт длин проводов и визуал концентричного плетения">Плетение</button>
-    <button class="btn ai-open-btn" id="btnAi" title="ИИ-помощник — создать компонент по описанию (по образцу PDM30, Link G4X Fury, TE 2389578-1)"><span class="ai-spark">✦</span> ИИ-помощник</button>
+    <button class="btn ai-open-btn" id="btnAi" title="ИИ-помощник — реальный ИИ (OpenAI-совместимый API): создать компонент по описанию"><span class="ai-spark">✦</span> ИИ-помощник</button>
 
     <div class="tb-group">
       <button class="icon-btn" id="btnUndo" title="Отменить (Ctrl+Z)">
@@ -247,7 +247,7 @@
     <div class="status-right">
       <span id="statSave" class="save-ind">Автосохранение включено</span>
       <span class="dot-sep"></span>
-      <span id="statVersion" class="ver-chip" title="Версия SportWire Studio">v1.17.0</span>
+      <span id="statVersion" class="ver-chip" title="Версия SportWire Studio">v1.18.0</span>
       <span class="dot-sep"></span>
       <span id="statZoom">100%</span>
     </div>
@@ -508,7 +508,7 @@
       <div class="ai-head-ico">✦</div>
       <div class="ai-head-text">
         <h3>ИИ-помощник SportWire</h3>
-        <p class="modal-sub">Опишите компонент обычными словами или загрузите его 3D-модель (STL / OBJ / GLB / STEP) — помощник создаст компонент по образцу PDM30, Link G4X Fury или TE 2389578-1 и построит векторные контуры разъёма: распиновку и вид сверху по геометрии модели.</p>
+        <p class="modal-sub">Опишите компонент обычными словами — <b>реальный ИИ</b> (OpenAI-совместимый API) вернёт спецификацию компонента: контакты, цвета и описания, а SportWire построит распиновку, вид сверху и таблицу. Ключ API, Базовый URL, идентификатор поставщика и модель задаются в «Настройках».</p>
       </div>
       <button class="icon-btn st-close" id="aiClose" title="Закрыть">×</button>
     </div>
@@ -516,39 +516,23 @@
       <div class="ai-chat-col">
         <div class="ai-chat-log" id="aiChat"></div>
         <div class="ai-quick" id="aiQuick">
-          <button type="button" data-ai-prompt="Создай модуль PDM по образцу PDM30. Название: Дополнительный PDM.">PDM-модуль по образцу PDM30</button>
-          <button type="button" data-ai-prompt="Создай устройство по образцу Link G4X Fury. Название: Дополнительный Link Fury.">Link Fury по образцу</button>
-          <button type="button" data-ai-prompt="Создай разъём TE 2389578-1 по образцу. Название: Дополнительная фишка A.">Фишка TE 2389578-1</button>
-          <button type="button" data-ai-prompt="Создай разъём XT60 на 2 контакта: 1 — плюс (красный), 2 — минус (чёрный). Название: XT60 силовой.">Свой разъём XT60 (2 контакта)</button>
-        </div>
-        <div class="ai-model-drop" id="aiModelDrop">
-          <input type="file" id="aiModelFile" accept=".stl,.obj,.glb,.stp,.step" hidden>
-          <button type="button" class="btn ghost ai-model-btn" id="aiAttachModel">⬆ 3D-модель</button>
-          <span class="ai-model-info" id="aiModelInfo">STL · OBJ · GLB · STEP — или перетащите файл сюда: помощник построит векторные контуры разъёма</span>
-        </div>
-        <div class="ai-orient" id="aiOrient" hidden>
-          <div class="ai-orient-head"><span>Ориентация 3D-модели</span><i>Укажите сторону с контактами (например, «Сзади (тыл)») и верх модели — виды пересчитаются</i></div>
-          <div class="ai-orient-row">
-            <div class="ai-orient-label">Распиновка<b>торец с контактами</b></div>
-            <div class="ai-orient-views" id="aiPinViews"></div>
-          </div>
-          <div class="ai-orient-row">
-            <div class="ai-orient-label">Вид сверху<b>верхняя сторона</b></div>
-            <div class="ai-orient-views" id="aiTopViews"></div>
-          </div>
+          <button type="button" data-ai-prompt="Создай разъём XT60 на 2 контакта: 1 — плюс +12В (красный), 2 — минус (чёрный). Название: XT60 силовой.">Свой разъём XT60 (2 контакта)</button>
+          <button type="button" data-ai-prompt="Создай разъём DEUTSCH DT 2P на 2 контакта: 1 — питание +12В (красный), 2 — масса (чёрный). Название: DT 2P.">DEUTSCH DT 2P (2 контакта)</button>
+          <button type="button" data-ai-prompt="Создай разъём Superseal 1.0 на 4 контакта: 1 — питание +5В (красный), 2 — сигнал (синий), 3 — масса (чёрный), 4 — сигнал (зелёный). Название: Датчик давления.">Superseal 1.0 (4 контакта)</button>
+          <button type="button" data-ai-prompt="Создай блок предохранителей на 6 контактов: 1–6 — выходы +12В (красный). Название: Блок предохранителей.">Блок предохранителей (6)</button>
         </div>
         <div class="ai-compose">
-          <textarea id="aiPrompt" class="textarea ai-prompt" rows="4" spellcheck="false" placeholder="Например: Создай модуль PDM на 68 контактов по образцу PDM30.&#10;Название: Блок питания салона&#10;Префикс: PDM&#10;A1: Питание +12В (красный)&#10;A2: Масса (чёрный)"></textarea>
+          <textarea id="aiPrompt" class="textarea ai-prompt" rows="4" spellcheck="false" placeholder="Например: Создай разъём XT60 на 2 контакта: 1 — плюс (красный), 2 — минус (чёрный). Название: XT60 силовой.&#10;Или: Создай модуль PDM на 68 контактов по образцу PDM30: A1 — питание +12В, A2 — масса …"></textarea>
           <button class="btn primary ai-send" id="aiSend" type="button">✦ Сгенерировать</button>
         </div>
-        <div class="ai-format-hint">Можно указать <b>Название:</b>, <b>Префикс:</b>, <b>Категория:</b> и строки контактов вида <b>A1: описание (цвет)</b> или <b>1 — плюс</b>. Без 3D-модели помощник берёт компоновку PDM/Link/TE. С 3D-моделью распиновка и вид сверху рисуются как <b>векторные контуры</b> по её геометрии; число и подписи контактов можно уточнить в описании.</div>
+        <div class="ai-format-hint">ИИ отвечает <b>JSON-спецификацией компонента</b> (название, префикс, категория, контакты с цветами и описаниями) — она сразу показывается в предпросмотре; можно добавить компонент в библиотеку или на схему. На обычный вопрос ИИ ответит текстом в чате. Настройка подключения — «Настройки» → «ИИ-помощник (API)».</div>
       </div>
       <div class="ai-preview-col">
-        <div id="aiPreview" class="ai-preview"><div class="ai-preview-empty"><span>✦</span>Опишите компонент слева и нажмите «Сгенерировать» — здесь появится предпросмотр: обозначения контактов, иллюстрация распиновки и вид сверху для жгутов.</div></div>
+        <div id="aiPreview" class="ai-preview"><div class="ai-preview-empty"><span>✦</span>Опишите компонент слева и нажмите «Сгенерировать» — сюда придёт ответ ИИ: предпросмотр распиновки, вид сверху и таблица контактов.</div></div>
       </div>
     </div>
     <div class="ai-foot">
-      <span class="ai-foot-note">Встроенный локальный генератор — работает офлайн</span>
+      <span class="ai-foot-note" id="aiFootNote">ИИ не настроен — откройте «Настройки» → «ИИ-помощник (API)»</span>
       <div class="ai-foot-actions">
         <button class="btn ghost" id="aiClear" type="button">Очистить</button>
         <button class="btn ghost" id="aiAddOnly" type="button" disabled>В библиотеку</button>
@@ -597,10 +581,25 @@
         <div class="st-section-title">Сохранение</div>
         <label class="chk-row"><input type="checkbox" id="stAutosave"><span><b>Автосохранение</b><i>Автоматически сохранять текущий черновик проекта</i></span></label>
       </div>
+      <div class="st-section">
+        <div class="st-section-title">ИИ-помощник — реальный ИИ (OpenAI-совместимый API)</div>
+        <div class="st-fields st-ai-fields">
+          <div class="field"><label for="stAiKey">Ключ API</label><input id="stAiKey" class="input" type="password" autocomplete="off" spellcheck="false" placeholder="sk-…"></div>
+          <div class="field"><label for="stAiBase">Базовый URL</label><input id="stAiBase" class="input" spellcheck="false" placeholder="https://api.openai.com/v1"></div>
+          <div class="field"><label for="stAiProvider">Идентификатор поставщика</label><input id="stAiProvider" class="input" list="stAiProviderList" spellcheck="false" placeholder="openai / deepseek / openrouter / ollama…"><datalist id="stAiProviderList"></datalist></div>
+          <div class="field"><label for="stAiModel">Модель</label><input id="stAiModel" class="input" list="stAiModelList" spellcheck="false" placeholder="gpt-4o-mini / deepseek-chat…"><datalist id="stAiModelList"></datalist></div>
+        </div>
+        <div class="row2" style="margin-top:6px;gap:6px">
+          <button class="btn ghost" id="stAiFill" type="button" title="Подставить базовый URL и модель по идентификатору поставщика">Подставить URL и модель</button>
+          <button class="btn ghost" id="stAiTest" type="button" title="Проверить подключение к API">Проверить подключение</button>
+        </div>
+        <div class="st-hint" id="stAiStatus"></div>
+        <p class="st-hint">Запросы уходят на <b>Базовый URL + /chat/completions</b> (формат OpenAI). «Идентификатор поставщика» подставляет URL и модель из пресетов (openai, deepseek, openrouter, groq, mistral, gemini, together, ollama, lmstudio) и передаётся в заголовке <b>X-Provider-Id</b>. Ключ хранится только на этом компьютере.</p>
+      </div>
     </div>
     <div class="st-foot">
       <button class="btn ghost st-reset" id="stReset" type="button">Сбросить настройки</button>
-      <div class="st-version" id="stVersion" title="Двойной клик — что нового и история версий">SportWire Studio · версия 1.17.0</div>
+      <div class="st-version" id="stVersion" title="Двойной клик — что нового и история версий">SportWire Studio · версия 1.18.0</div>
       <div class="st-foot-actions">
         <button class="btn primary" id="stDone" type="button">Готово</button>
       </div>

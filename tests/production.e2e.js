@@ -1236,7 +1236,7 @@
 
     /* ---------- п.8: двойной клик по версии в «Настройках» → «Что нового» + история версий ---------- */
     var stVer8 = document.getElementById('stVersion');
-    check('v1.17.0 (п.8): в «Настройках» показана версия приложения', !!stVer8 && stVer8.textContent.indexOf('версия') >= 0 && stVer8.textContent.indexOf('1.17.0') >= 0, stVer8 ? stVer8.textContent : '');
+    check('v1.17.0 (п.8): в «Настройках» показана версия приложения', !!stVer8 && stVer8.textContent.indexOf('версия') >= 0 && stVer8.textContent.indexOf(SW.version) >= 0, stVer8 ? stVer8.textContent : '');
     if (stVer8) stVer8.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }));
     await sleep(350);
     var wn8 = document.getElementById('whatsNewModal');
@@ -1251,6 +1251,99 @@
     check('v1.17.0 (п.8): окно «Что нового» закрывается по Esc', wn8.hidden === true, wn8.hidden);
     var stDone8 = document.getElementById('stDone'); if (stDone8) stDone8.click(); await sleep(250);
     check('v1.17.0 (п.8): окно «Настройки» закрывается, всё возвращается к работе', stModal7.hidden === true, stModal7.hidden);
+
+    /* ================= v1.18.0: реальный ИИ (OpenAI-совместимый API) ================= */
+
+    /* окно ИИ: старый офлайн-помощник и 3D-модели удалены */
+    var aiBtn18 = document.getElementById('btnAi');
+    if (aiBtn18) aiBtn18.click(); await sleep(350);
+    var aiDlg18 = document.getElementById('aiModal');
+    check('v1.18.0: кнопка «ИИ-помощник» открывает окно реального ИИ (офлайн-генератор и импорт 3D удалены)', !!aiDlg18 && !aiDlg18.hidden && aiDlg18.textContent.indexOf('реальный ИИ') >= 0 && !document.getElementById('aiModelDrop') && !document.getElementById('aiOrient') && !document.getElementById('aiAttachModel') && !document.getElementById('aiModelFile'), aiDlg18 ? aiDlg18.hidden : 'no modal');
+    var aiFoot18 = document.getElementById('aiFootNote');
+    check('v1.18.0: в окне ИИ нет подписи про «локальный генератор», есть статус настройки ИИ', aiDlg18.textContent.indexOf('Встроенный локальный генератор') < 0 && !!aiFoot18, aiFoot18 ? aiFoot18.textContent : '');
+    check('v1.18.0: приветствие сообщает, что ИИ не настроен (ключа и URL ещё нет)', document.getElementById('aiChat').textContent.indexOf('не настроен') >= 0, document.getElementById('aiChat').textContent.slice(0, 80));
+    var aiClose18 = document.getElementById('aiClose'); if (aiClose18) aiClose18.click(); await sleep(200);
+
+    /* настройки ИИ в окне «Настройки» */
+    var hbA18 = document.getElementById('btnLeftToggle'); if (hbA18) hbA18.click(); await sleep(200);
+    var setA18 = document.querySelector('#mainMenu [data-mm="settings"]'); if (setA18) setA18.click(); await sleep(350);
+    var stA18 = document.getElementById('settingsModal');
+    check('v1.18.0: в «Настройках» есть секция ИИ с полями Ключ API, Базовый URL, Идентификатор поставщика, Модель', !!stA18 && !stA18.hidden && ['stAiKey', 'stAiBase', 'stAiProvider', 'stAiModel'].every(function (id) { return !!document.getElementById(id); }) && stA18.textContent.indexOf('ИИ-помощник — реальный ИИ') >= 0, '');
+    var aiKeyEl = document.getElementById('stAiKey'); aiKeyEl.value = 'sk-test-117'; aiKeyEl.dispatchEvent(new Event('input', { bubbles: true }));
+    var aiProvEl = document.getElementById('stAiProvider'); aiProvEl.value = 'deepseek'; aiProvEl.dispatchEvent(new Event('input', { bubbles: true })); aiProvEl.dispatchEvent(new Event('change', { bubbles: true }));
+    await sleep(150);
+    check('v1.18.0: идентификатор поставщика «deepseek» подставляет Базовый URL и модель из пресета', document.getElementById('stAiBase').value === 'https://api.deepseek.com/v1' && document.getElementById('stAiModel').value === 'deepseek-chat', document.getElementById('stAiBase').value + ' | ' + document.getElementById('stAiModel').value);
+    var stA18b = {}; try { stA18b = JSON.parse(localStorage.getItem('sportwire.settings.v1') || '{}'); } catch (e) { }
+    check('v1.18.0: настройки ИИ сохраняются (localStorage: ключ, URL, поставщик, модель)', !!stA18b.ai && stA18b.ai.key === 'sk-test-117' && stA18b.ai.base === 'https://api.deepseek.com/v1' && stA18b.ai.provider === 'deepseek' && stA18b.ai.model === 'deepseek-chat', JSON.stringify(stA18b.ai || null));
+    var aiFoot18b = document.getElementById('aiFootNote');
+    check('v1.18.0: подпись в окне ИИ обновилась на настроенную модель/URL', !!aiFoot18b && aiFoot18b.textContent.indexOf('deepseek-chat') >= 0 && aiFoot18b.textContent.indexOf('/chat/completions') >= 0, aiFoot18b ? aiFoot18b.textContent : '');
+
+    /* мок fetch: проверяем реальный HTTP-запрос, заголовки, модель и разбор ответа */
+    var aiCalls18 = [];
+    var origFetch18 = window.fetch;
+    var AI_JSON18 = JSON.stringify({ id: 'xt60_ai', name: 'XT60 силовой (ИИ)', prefix: 'XS', cat: 'Соединитель', rows: 1, cols: 2, pins: [{ id: '1', label: '1', name: 'Плюс +12В', color: '#c62828', role: 'power' }, { id: '2', label: '2', name: 'Минус', color: '#1c1f24', role: 'ground' }] });
+    window.fetch = function (url, opts) {
+      aiCalls18.push({ url: String(url), opts: opts || {} });
+      var content = aiCalls18.length === 1 ? 'ok' : ('```json\n' + AI_JSON18 + '\n```');
+      return Promise.resolve({ status: 200, ok: true, text: function () { return Promise.resolve(JSON.stringify({ choices: [{ message: { role: 'assistant', content: content } }] })); } });
+    };
+    var aiTestBtn18 = document.getElementById('stAiTest');
+    if (aiTestBtn18) aiTestBtn18.click(); await sleep(350);
+    var stAiStatus18 = document.getElementById('stAiStatus');
+    check('v1.18.0: «Проверить подключение» шлёт запрос на {Базовый URL}/chat/completions и показывает успешный результат', aiCalls18.length === 1 && aiCalls18[0].url === 'https://api.deepseek.com/v1/chat/completions' && aiCalls18[0].opts.method === 'POST' && !!stAiStatus18 && stAiStatus18.textContent.indexOf('Подключение работает') >= 0, stAiStatus18 ? stAiStatus18.textContent.slice(0, 100) : '');
+    var stDone18 = document.getElementById('stDone'); if (stDone18) stDone18.click(); await sleep(250);
+
+    /* отправка запроса из окна ИИ */
+    if (aiBtn18) aiBtn18.click(); await sleep(250);
+    var aiPrompt18 = document.getElementById('aiPrompt'); aiPrompt18.value = 'Создай разъём XT60 на 2 контакта: 1 — плюс (красный), 2 — минус (чёрный). Название: XT60 силовой.';
+    document.getElementById('aiSend').click(); await sleep(450);
+    var call18 = aiCalls18[aiCalls18.length - 1] || {};
+    var hdr18 = call18.opts.headers || {};
+    var body18 = {}; try { body18 = JSON.parse(call18.opts.body || '{}'); } catch (e) { }
+    check('v1.18.0: запрос уходит на Базовый URL + /chat/completions с Authorization: Bearer и X-Provider-Id', call18.url === 'https://api.deepseek.com/v1/chat/completions' && hdr18['Authorization'] === 'Bearer sk-test-117' && hdr18['X-Provider-Id'] === 'deepseek' && hdr18['Content-Type'] === 'application/json', call18.url || 'нет запроса');
+    check('v1.18.0: в теле запроса — выбранная модель, system-промпт со схемой JSON и текст пользователя', body18.model === 'deepseek-chat' && Array.isArray(body18.messages) && body18.messages.length === 2 && body18.messages[0].role === 'system' && body18.messages[0].content.indexOf('JSON') >= 0 && body18.messages[1].role === 'user' && body18.messages[1].content.indexOf('XT60') >= 0, body18.model || '');
+    var aiChat18 = document.getElementById('aiChat');
+    check('v1.18.0: ответ ИИ (JSON в ```-блоке) разобран — в чате сообщение о компоненте, предпросмотр построен, кнопки добавления активны', aiChat18.textContent.indexOf('XT60 силовой (ИИ)') >= 0 && document.getElementById('aiPreview').textContent.indexOf('XT60 силовой (ИИ)') >= 0 && document.getElementById('aiPreview').querySelectorAll('svg').length >= 2 && !document.getElementById('aiAddOnly').disabled && !document.getElementById('aiAddPlace').disabled, aiChat18.textContent.slice(-120));
+    var aiPrevRows18 = document.getElementById('aiPreview').querySelectorAll('.ai-pins-table tbody tr');
+    check('v1.18.0: в предпросмотре — оба контакта с описаниями и цветами из ответа ИИ', aiPrevRows18.length === 2 && document.getElementById('aiPreview').textContent.indexOf('Плюс +12В') >= 0 && document.getElementById('aiPreview').textContent.indexOf('Минус') >= 0, aiPrevRows18.length);
+    document.getElementById('aiAddOnly').click(); await sleep(400);
+    var aiLibKey18 = Object.keys(LIB).filter(function (k) { return LIB[k] && LIB[k].name === 'XT60 силовой (ИИ)'; })[0] || '';
+    var aiType18 = aiLibKey18 ? LIB[aiLibKey18] : null;
+    check('v1.18.0: «В библиотеку» добавляет компонент, сгенерированный ИИ (2 контакта, префикс XS, категория «Соединитель»)', !!aiType18 && aiType18.pins.length === 2 && aiType18.prefix === 'XS' && aiType18.cat === 'Соединитель' && document.getElementById('aiModal').hidden, aiLibKey18);
+
+    /* обычный текстовый ответ (не JSON) — показывается в чате */
+    if (aiBtn18) aiBtn18.click(); await sleep(250);
+    window.fetch = function (url, opts) {
+      aiCalls18.push({ url: String(url), opts: opts || {} });
+      return Promise.resolve({ status: 200, ok: true, text: function () { return Promise.resolve(JSON.stringify({ choices: [{ message: { role: 'assistant', content: 'CAN — это шина для обмена данными между блоками автомобиля.' } }] })); } });
+    };
+    aiPrompt18.value = 'Что такое CAN?';
+    document.getElementById('aiSend').click(); await sleep(350);
+    check('v1.18.0: на обычный вопрос ИИ отвечает текстом в чате (без разметки компонента)', aiChat18.textContent.indexOf('CAN — это шина') >= 0, aiChat18.textContent.slice(-80));
+
+    /* ошибка API — понятное сообщение в чате */
+    window.fetch = function (url, opts) {
+      aiCalls18.push({ url: String(url), opts: opts || {} });
+      return Promise.resolve({ status: 401, ok: false, text: function () { return Promise.resolve(JSON.stringify({ error: { message: 'Invalid API key' } })); } });
+    };
+    aiPrompt18.value = 'Создай разъём на 3 контакта';
+    document.getElementById('aiSend').click(); await sleep(350);
+    check('v1.18.0: ошибка API (401) показывается в чате понятным текстом', aiChat18.textContent.indexOf('Ошибка запроса к ИИ') >= 0 && aiChat18.textContent.indexOf('Invalid API key') >= 0, aiChat18.textContent.slice(-100));
+    window.fetch = origFetch18;
+    var aiClose18b = document.getElementById('aiClose'); if (aiClose18b) aiClose18b.click(); await sleep(150);
+
+    /* без Ключа API/URL — подсказка открыть настройки, запрос не уходит */
+    var hbA18b = document.getElementById('btnLeftToggle'); if (hbA18b) hbA18b.click(); await sleep(150);
+    var setA18b = document.querySelector('#mainMenu [data-mm="settings"]'); if (setA18b) setA18b.click(); await sleep(300);
+    var kEl18 = document.getElementById('stAiKey'); kEl18.value = ''; kEl18.dispatchEvent(new Event('input', { bubbles: true }));
+    var bEl18 = document.getElementById('stAiBase'); bEl18.value = ''; bEl18.dispatchEvent(new Event('input', { bubbles: true }));
+    var sdEl18 = document.getElementById('stDone'); if (sdEl18) sdEl18.click(); await sleep(200);
+    if (aiBtn18) aiBtn18.click(); await sleep(250);
+    aiPrompt18.value = 'Создай разъём на 2 контакта';
+    var aiCallsBefore18 = aiCalls18.length;
+    document.getElementById('aiSend').click(); await sleep(250);
+    check('v1.18.0: без Ключа API и Базового URL запрос не отправляется, в чате — подсказка открыть настройки', aiCalls18.length === aiCallsBefore18 && aiChat18.textContent.indexOf('ИИ ещё не настроен') >= 0 && !!aiChat18.querySelector('[data-ai-action="opensettings"]'), aiCalls18.length - aiCallsBefore18);
+    aiClose18b = document.getElementById('aiClose'); if (aiClose18b) aiClose18b.click(); await sleep(150);
   } catch (e) {
     fail++; out.push('EXCEPTION ' + (e && e.stack ? e.stack : e));
   }

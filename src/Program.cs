@@ -2,9 +2,11 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
+using System.Net;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using Microsoft.Web.WebView2.Core;
@@ -338,6 +340,7 @@ namespace SportWire
                     case "open": DoOpen(id); break;
                     case "storeSave": DoStoreSave(id, payload); break;
                     case "storeLoad": DoStoreLoad(id, payload); break;
+                    case "httpJson": DoHttpJson(id, payload); break;
                     case "png": DoPng(id, payload); break;
                     case "pdf": DoPdf(id, payload); break;
                     case "print": DoPrint(id); break;
@@ -430,6 +433,89 @@ namespace SportWire
                 string p = StorePath(payload);
                 string text = File.Exists(p) ? File.ReadAllText(p, Encoding.UTF8) : "";
                 Reply(id, true, text);
+            }
+            catch (Exception ex) { Reply(id, false, ex.Message); }
+        }
+
+        /* v1.18.0: HTTP-запрос из хоста (для ИИ-помощника — обходит CORS WebView) */
+        private async void DoHttpJson(string id, Dictionary<string, object> payload)
+        {
+            try
+            {
+                string url = Convert.ToString(payload.ContainsKey("url") ? payload["url"] : "");
+                string method = Convert.ToString(payload.ContainsKey("method") ? payload["method"] : "POST").ToUpperInvariant();
+                string body = Convert.ToString(payload.ContainsKey("body") ? payload["body"] : "");
+                int timeout = 120000;
+                try { if (payload.ContainsKey("timeoutMs")) timeout = Convert.ToInt32(payload["timeoutMs"]); } catch { }
+                if (timeout < 5000) timeout = 5000; if (timeout > 300000) timeout = 300000;
+                Uri uri;
+                if (!Uri.TryCreate(url, UriKind.Absolute, out uri) || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+                {
+                    Reply(id, false, "Некорректный URL: " + url);
+                    return;
+                }
+                Dictionary<string, object> headers = payload.ContainsKey("headers") ? payload["headers"] as Dictionary<string, object> : null;
+                Dictionary<string, object> result = await Task.Run(() =>
+                {
+                    HttpWebRequest req = (HttpWebRequest)WebRequest.Create(uri);
+                    req.Method = method;
+                    req.Timeout = timeout;
+                    req.ReadWriteTimeout = timeout;
+                    req.AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate;
+                    req.AllowAutoRedirect = true;
+                    if (headers != null)
+                    {
+                        foreach (KeyValuePair<string, object> kv in headers)
+                        {
+                            string hk = Convert.ToString(kv.Key);
+                            string hv = Convert.ToString(kv.Value);
+                            if (string.IsNullOrEmpty(hk) || hv == null) continue;
+                            if (hk.Equals("Content-Type", StringComparison.OrdinalIgnoreCase)) req.ContentType = hv;
+                            else if (hk.Equals("Accept", StringComparison.OrdinalIgnoreCase)) req.Accept = hv;
+                            else if (hk.Equals("User-Agent", StringComparison.OrdinalIgnoreCase)) req.UserAgent = hv;
+                            else if (hk.Equals("Referer", StringComparison.OrdinalIgnoreCase)) req.Referer = hv;
+                            else req.Headers[hk] = hv;
+                        }
+                    }
+                    if (string.IsNullOrEmpty(req.ContentType)) req.ContentType = "application/json";
+                    if (method != "GET" && method != "HEAD")
+                    {
+                        byte[] bytes = Encoding.UTF8.GetBytes(body ?? "");
+                        req.ContentLength = bytes.Length;
+                        using (Stream rs = req.GetRequestStream()) rs.Write(bytes, 0, bytes.Length);
+                    }
+                    int status = 0;
+                    string text = "";
+                    try
+                    {
+                        using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse())
+                        using (Stream st = resp.GetResponseStream())
+                        using (StreamReader sr = new StreamReader(st, Encoding.UTF8))
+                        {
+                            status = (int)resp.StatusCode;
+                            text = sr.ReadToEnd();
+                        }
+                    }
+                    catch (WebException wex)
+                    {
+                        HttpWebResponse er = wex.Response as HttpWebResponse;
+                        if (er != null)
+                        {
+                            status = (int)er.StatusCode;
+                            using (Stream st2 = er.GetResponseStream())
+                            using (StreamReader sr2 = new StreamReader(st2, Encoding.UTF8))
+                            {
+                                text = sr2.ReadToEnd();
+                            }
+                        }
+                        else throw;
+                    }
+                    Dictionary<string, object> res = new Dictionary<string, object>();
+                    res["status"] = status;
+                    res["body"] = text;
+                    return res;
+                });
+                Reply(id, true, result);
             }
             catch (Exception ex) { Reply(id, false, ex.Message); }
         }
