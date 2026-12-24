@@ -17,7 +17,7 @@ if (-not $Browser) { throw 'Не найден Edge/Chrome — укажите п�
 $prof = Join-Path $env:TEMP ('sw-e2e-' + [guid]::NewGuid().ToString('N'))
 $url = 'file:///' + ($page -replace '\\', '/')
 $ErrorActionPreference = 'Continue'
-$dom = & $Browser --headless=new --disable-gpu --no-first-run --no-default-browser-check "--user-data-dir=$prof" --virtual-time-budget=45000 --dump-dom $url 2>$null | Out-String
+$dom = & $Browser --headless=new --disable-gpu --no-first-run --no-default-browser-check "--user-data-dir=$prof" --virtual-time-budget=90000 --dump-dom $url 2>$null | Out-String
 $ErrorActionPreference = 'Stop'
 Remove-Item -LiteralPath $prof -Recurse -Force -ErrorAction SilentlyContinue
 $m = [regex]::Match($dom, '(?s)<pre id="testOut">(.*?)</pre>')

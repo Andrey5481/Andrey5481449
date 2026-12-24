@@ -1258,7 +1258,7 @@
     var aiBtn18 = document.getElementById('btnAi');
     if (aiBtn18) aiBtn18.click(); await sleep(350);
     var aiDlg18 = document.getElementById('aiModal');
-    check('v1.18.0: кнопка «ИИ-помощник» открывает окно реального ИИ (офлайн-генератор и импорт 3D удалены)', !!aiDlg18 && !aiDlg18.hidden && aiDlg18.textContent.indexOf('реальный ИИ') >= 0 && !document.getElementById('aiModelDrop') && !document.getElementById('aiOrient') && !document.getElementById('aiAttachModel') && !document.getElementById('aiModelFile'), aiDlg18 ? aiDlg18.hidden : 'no modal');
+    check('v1.18.0/v1.19.0: кнопка «ИИ-помощник» открывает окно реального ИИ; загрузка 3D-модели доступна', !!aiDlg18 && !aiDlg18.hidden && aiDlg18.textContent.indexOf('реальный ИИ') >= 0 && !!document.getElementById('aiModelDrop') && !!document.getElementById('aiAttachModel') && !!document.getElementById('aiModelFile'), aiDlg18 ? aiDlg18.hidden : 'no modal');
     var aiFoot18 = document.getElementById('aiFootNote');
     check('v1.18.0: в окне ИИ нет подписи про «локальный генератор», есть статус настройки ИИ', aiDlg18.textContent.indexOf('Встроенный локальный генератор') < 0 && !!aiFoot18, aiFoot18 ? aiFoot18.textContent : '');
     check('v1.18.0: приветствие сообщает, что ИИ не настроен (ключа и URL ещё нет)', document.getElementById('aiChat').textContent.indexOf('не настроен') >= 0, document.getElementById('aiChat').textContent.slice(0, 80));
@@ -1344,6 +1344,108 @@
     document.getElementById('aiSend').click(); await sleep(250);
     check('v1.18.0: без Ключа API и Базового URL запрос не отправляется, в чате — подсказка открыть настройки', aiCalls18.length === aiCallsBefore18 && aiChat18.textContent.indexOf('ИИ ещё не настроен') >= 0 && !!aiChat18.querySelector('[data-ai-action="opensettings"]'), aiCalls18.length - aiCallsBefore18);
     aiClose18b = document.getElementById('aiClose'); if (aiClose18b) aiClose18b.click(); await sleep(150);
+
+    /* ================= v1.19.0: 3D-модель в ИИ-помощнике + сборка схемы ================= */
+
+    /* 1) окно ИИ: блок загрузки 3D-модели и быстрый промпт «Собрать схему» */
+    if (aiBtn18) aiBtn18.click(); await sleep(350);
+    check('v1.19.0: в окне ИИ снова есть блок 3D-модели (кнопка, файл, drag&drop) и выбор ориентации', !!document.getElementById('aiModelDrop') && !!document.getElementById('aiAttachModel') && !!document.getElementById('aiModelFile') && !!document.getElementById('aiOrient') && document.getElementById('aiOrient').hidden === true, '');
+    var aiQuick19 = Array.prototype.slice.call(document.querySelectorAll('#aiQuick [data-ai-prompt]')).map(function (b) { return b.textContent; });
+    check('v1.19.0: есть быстрый промпт «Собрать схему»', aiQuick19.some(function (x) { return /Собрать схему/i.test(x); }), aiQuick19.join('|'));
+    var aiClose19 = document.getElementById('aiClose'); if (aiClose19) aiClose19.click(); await sleep(150);
+
+    /* 2) настройки ИИ — снова задаём (в предыдущем блоке их очистили) */
+    var hbH19 = document.getElementById('btnLeftToggle'); if (hbH19) hbH19.click(); await sleep(200);
+    var setH19 = document.querySelector('#mainMenu [data-mm="settings"]'); if (setH19) setH19.click(); await sleep(350);
+    function setv19(id, v) { var el = document.getElementById(id); if (el) { el.value = v; el.dispatchEvent(new Event('input', { bubbles: true })); } }
+    setv19('stAiBase', 'https://ai.test/v1'); setv19('stAiProvider', 'custom'); setv19('stAiModel', 'test-model'); setv19('stAiKey', 'sk-19');
+    await sleep(150);
+    var sdH19 = document.getElementById('stDone'); if (sdH19) sdH19.click(); await sleep(200);
+
+    var origFetch19 = window.fetch;
+    var aiCalls19 = [];
+    var PLAN19 = JSON.stringify({
+      title: 'Датчик → ЭБУ',
+      components: [
+        { ref: 'QA1', name: 'Датчик давления (ИИ)', prefix: 'QA', cat: 'Датчики', rows: 1, cols: 3, pins: [
+          { id: '1', label: '1', name: 'Питание +5В', color: '#c62828', role: 'power' },
+          { id: '2', label: '2', name: 'Сигнал', color: '#1565c0', role: 'signal' },
+          { id: '3', label: '3', name: 'Масса', color: '#1c1f24', role: 'ground' }] },
+        { ref: 'QA2', name: 'ЭБУ (ИИ)', prefix: 'QB', cat: 'Управление', rows: 1, cols: 3, pins: [
+          { id: '1', label: '1', name: '+5В датчика', color: '#c62828', role: 'power' },
+          { id: '2', label: '2', name: 'Вход датчика', color: '#1565c0', role: 'signal' },
+          { id: '3', label: '3', name: 'Масса', color: '#1c1f24', role: 'ground' }] }
+      ],
+      wires: [
+        { from: 'QA1:1', to: 'QA2:1', color: '#c62828', gauge: 0.75, label: 'W1' },
+        { from: 'QA1:2', to: 'QA2:2', color: '#1565c0', gauge: 0.75, label: 'W2' },
+        { from: 'QA1:3', to: 'QA2:3', color: '#1c1f24', gauge: 0.75, label: 'W3' }
+      ]
+    });
+    window.fetch = function (url, opts) {
+      aiCalls19.push({ url: String(url), opts: opts || {} });
+      var body = {}; try { body = JSON.parse((opts && opts.body) || '{}'); } catch (e) { }
+      var user = (body.messages && body.messages.length) ? String(body.messages[body.messages.length - 1].content || '') : '';
+      var content = /Собери\s+схему/i.test(user) ? ('```json\n' + PLAN19 + '\n```') : '{"pins":[]}';
+      return Promise.resolve({ status: 200, ok: true, text: function () { return Promise.resolve(JSON.stringify({ choices: [{ message: { role: 'assistant', content: content } }] })); } });
+    };
+
+    /* 3) сборка схемы по описанию: ИИ вернул components + wires → на канве появляются компоненты и провода */
+    if (aiBtn18) aiBtn18.click(); await sleep(250);
+    var nComp19 = SW.project.components.length, nWire19 = SW.project.wires.length;
+    document.getElementById('aiPrompt').value = 'Собери схему: датчик давления 3 контакта → ЭБУ 3 контакта, провода 0.75 мм² (питание, сигнал, масса).';
+    document.getElementById('aiSend').click();
+    await sleep(900);
+    var newComps19 = SW.project.components.slice(nComp19);
+    var newWires19 = SW.project.wires.slice(nWire19);
+    var refs19 = newComps19.map(function (c) { return c.ref; });
+    check('v1.19.0: ИИ собрал схему — на канву добавлены 2 компонента с заданными обозначениями', newComps19.length === 2 && refs19.join(',') === 'QA1,QA2' && newComps19[0].name.indexOf('Датчик') >= 0 && newComps19[1].name.indexOf('ЭБУ') >= 0, refs19.join(','));
+    check('v1.19.0: провода схемы добавлены и соединяют реальные контакты (3 провода, 0.75 мм², метки W1–W3)', newWires19.length === 3 && newWires19.every(function (w) { return w.gauge === 0.75; }) && newWires19.map(function (w) { return w.label; }).join(',') === 'W1,W2,W3', newWires19.length + ' | ' + newWires19.map(function (w) { return w.label; }).join(','));
+    check('v1.19.0: окно ИИ закрылось, схема отрисована (компоненты видны на канве)', document.getElementById('aiModal').hidden === true && !!document.querySelector('g.comp[data-comp="' + newComps19[0].id + '"]'), document.getElementById('aiModal').hidden);
+
+    /* 4) 3D-модель: бинарный STL (коробка) → анализ, векторные контуры; ИИ подписывает контакты */
+    function stlBox19() {
+      var f = 40, g = 20, h = 10;
+      var v = [[0,0,0],[f,0,0],[f,g,0],[0,g,0],[0,0,h],[f,0,h],[f,g,h],[0,g,h]];
+      var tris = [[0,1,2],[0,2,3],[4,6,5],[4,7,6],[0,4,5],[0,5,1],[1,5,6],[1,6,2],[2,6,7],[2,7,3],[3,7,4],[3,4,0]];
+      var n = tris.length, buf = new ArrayBuffer(84 + n * 50), dv = new DataView(buf);
+      dv.setUint32(80, n, true);
+      var off = 84;
+      for (var i = 0; i < n; i++) {
+        var t3 = tris[i];
+        var ax = v[t3[0]], bx = v[t3[1]], cx = v[t3[2]];
+        var ux = [bx[0]-ax[0], bx[1]-ax[1], bx[2]-ax[2]], wx = [cx[0]-ax[0], cx[1]-ax[1], cx[2]-ax[2]];
+        var nx = ux[1]*wx[2]-ux[2]*wx[1], ny = ux[2]*wx[0]-ux[0]*wx[2], nz = ux[0]*wx[1]-ux[1]*wx[0];
+        var vals = [nx,ny,nz, ax[0],ax[1],ax[2], bx[0],bx[1],bx[2], cx[0],cx[1],cx[2]];
+        for (var k = 0; k < 12; k++) { dv.setFloat32(off, vals[k], true); off += 4; }
+        dv.setUint16(off, 0, true); off += 2;
+      }
+      return new File([buf], 'box-test.stl', { type: 'application/octet-stream' });
+    }
+    window.fetch = function (url, opts) {
+      aiCalls19.push({ url: String(url), opts: opts || {} });
+      var pins = { pins: [
+        { id: '1', label: '1', name: 'Питание +12В', color: '#c62828', role: 'power' },
+        { id: '2', label: '2', name: 'Сигнал', color: '#1565c0', role: 'signal' },
+        { id: '3', label: '3', name: 'Масса', color: '#1c1f24', role: 'ground' },
+        { id: '4', label: '4', name: 'Резерв', color: '#8e8e8e', role: 'signal' }
+      ] };
+      return Promise.resolve({ status: 200, ok: true, text: function () { return Promise.resolve(JSON.stringify({ choices: [{ message: { role: 'assistant', content: '```json\n' + JSON.stringify(pins) + '\n```' } }] })); } });
+    };
+    if (aiBtn18) aiBtn18.click(); await sleep(250);
+    document.getElementById('aiPrompt').value = '';
+    var dt19 = new DataTransfer(); dt19.items.add(stlBox19());
+    document.getElementById('aiModal').dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt19 }));
+    await sleep(2500);
+    var aiInfo19 = document.getElementById('aiModelInfo');
+    check('v1.19.0: STL-модель разобрана — в окне показан размер/формат, появился предпросмотр и сообщение о разметке по модели', !!aiInfo19 && aiInfo19.className.indexOf('loaded') >= 0 && aiInfo19.textContent.indexOf('✓') >= 0 && document.getElementById('aiPreview').querySelectorAll('svg').length >= 1 && document.getElementById('aiChat').textContent.indexOf('Разметка по 3D-модели') >= 0, aiInfo19 ? aiInfo19.textContent.slice(0, 80) : 'no info');
+    document.getElementById('aiPrompt').value = '4 контакта: 1 — питание +12В красный, 2 — сигнал синий, 3 — масса чёрный, 4 — резерв. Название: Разъём по 3D-модели.';
+    document.getElementById('aiSend').click(); await sleep(900);
+    check('v1.19.0: ИИ подписал контакты по 3D-модели (в предпросмотре — «Питание +12В», «Масса»)', document.getElementById('aiPreview').textContent.indexOf('Питание +12В') >= 0 && document.getElementById('aiPreview').textContent.indexOf('Масса') >= 0 && document.getElementById('aiChat').textContent.indexOf('ИИ подписал контакты по 3D-модели') >= 0, '');
+    var aiAdd19 = document.getElementById('aiAddOnly');
+    check('v1.19.0: кнопки добавления активны после анализа модели и ответа ИИ', !!aiAdd19 && aiAdd19.disabled === false && document.getElementById('aiAddPlace').disabled === false, '');
+    window.fetch = origFetch19;
+    var aiClose19b = document.getElementById('aiClose'); if (aiClose19b) aiClose19b.click(); await sleep(150);
   } catch (e) {
     fail++; out.push('EXCEPTION ' + (e && e.stack ? e.stack : e));
   }

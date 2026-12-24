@@ -247,7 +247,7 @@
     <div class="status-right">
       <span id="statSave" class="save-ind">Автосохранение включено</span>
       <span class="dot-sep"></span>
-      <span id="statVersion" class="ver-chip" title="Версия SportWire Studio">v1.18.1</span>
+      <span id="statVersion" class="ver-chip" title="Версия SportWire Studio">v1.19.0</span>
       <span class="dot-sep"></span>
       <span id="statZoom">100%</span>
     </div>
@@ -508,7 +508,7 @@
       <div class="ai-head-ico">✦</div>
       <div class="ai-head-text">
         <h3>ИИ-помощник SportWire</h3>
-        <p class="modal-sub">Опишите компонент обычными словами — <b>реальный ИИ</b> (OpenAI-совместимый API) вернёт спецификацию компонента: контакты, цвета и описания, а SportWire построит распиновку, вид сверху и таблицу. Ключ API, Базовый URL, идентификатор поставщика и модель задаются в «Настройках».</p>
+        <p class="modal-sub">Опишите компонент обычными словами — <b>реальный ИИ</b> (OpenAI-совместимый API) вернёт спецификацию: контакты, цвета, описания. Можно <b>загрузить 3D-модель</b> (STL / OBJ / GLB / STEP) — SportWire построит векторные контуры, распиновку и вид сверху по геометрии, а ИИ подпишет контакты. Или попросите ИИ <b>собрать схему</b> из нескольких компонентов и проводов. Ключ API, Базовый URL, поставщик и модель — в «Настройках».</p>
       </div>
       <button class="icon-btn st-close" id="aiClose" title="Закрыть">×</button>
     </div>
@@ -520,15 +520,32 @@
           <button type="button" data-ai-prompt="Создай разъём DEUTSCH DT 2P на 2 контакта: 1 — питание +12В (красный), 2 — масса (чёрный). Название: DT 2P.">DEUTSCH DT 2P (2 контакта)</button>
           <button type="button" data-ai-prompt="Создай разъём Superseal 1.0 на 4 контакта: 1 — питание +5В (красный), 2 — сигнал (синий), 3 — масса (чёрный), 4 — сигнал (зелёный). Название: Датчик давления.">Superseal 1.0 (4 контакта)</button>
           <button type="button" data-ai-prompt="Создай блок предохранителей на 6 контактов: 1–6 — выходы +12В (красный). Название: Блок предохранителей.">Блок предохранителей (6)</button>
+          <button type="button" data-ai-prompt="Собери схему: датчик давления на 3 контакта (1 — питание +5В, красный; 2 — сигнал, синий; 3 — масса, чёрный) и ЭБУ на 3 контакта (1 — +5В, 2 — вход датчика, 3 — масса). Соедини: датчик 1 → ЭБУ 1, датчик 2 → ЭБУ 2, датчик 3 → ЭБУ 3; провода 0.75 мм², метки W1–W3.">Собрать схему: датчик → ЭБУ</button>
         </div>
-        <div class="ai-compose">
-          <textarea id="aiPrompt" class="textarea ai-prompt" rows="4" spellcheck="false" placeholder="Например: Создай разъём XT60 на 2 контакта: 1 — плюс (красный), 2 — минус (чёрный). Название: XT60 силовой.&#10;Или: Создай модуль PDM на 68 контактов по образцу PDM30: A1 — питание +12В, A2 — масса …"></textarea>
+        <div class="ai-model-drop" id="aiModelDrop">
+          <input type="file" id="aiModelFile" accept=".stl,.obj,.glb,.stp,.step" hidden>
+          <button type="button" class="btn ghost ai-model-btn" id="aiAttachModel">⬆ 3D-модель</button>
+          <span class="ai-model-info" id="aiModelInfo">STL · OBJ · GLB · STEP — или перетащите файл сюда: построю векторные контуры и распиновку, ИИ подпишет контакты</span>
+        </div>
+        <div class="ai-orient" id="aiOrient" hidden>
+          <div class="ai-orient-head"><span>Ориентация 3D-модели</span><i>Укажите сторону с контактами (например, «Сзади (тыл)») и верх модели — виды пересчитаются</i></div>
+          <div class="ai-orient-row">
+            <div class="ai-orient-label">Распиновка<b>торец с контактами</b></div>
+            <div class="ai-orient-views" id="aiPinViews"></div>
+          </div>
+          <div class="ai-orient-row">
+            <div class="ai-orient-label">Вид сверху<b>верхняя сторона</b></div>
+            <div class="ai-orient-views" id="aiTopViews"></div>
+          </div>
+        </div>
+                <div class="ai-compose">
+          <textarea id="aiPrompt" class="textarea ai-prompt" rows="4" spellcheck="false" placeholder="Например: Создай разъём XT60 на 2 контакта: 1 — плюс (красный), 2 — минус (чёрный). Название: XT60 силовой.&#10;С 3D-моделью: «4 контакта: 1 — питание +12В красный, 2 — сигнал синий, 3 — масса чёрный, 4 — резерв».&#10;Или: Собери схему: датчик давления 3 контакта → ЭБУ 3 контакта, провода 0.75 мм²…"></textarea>
           <button class="btn primary ai-send" id="aiSend" type="button">✦ Сгенерировать</button>
         </div>
-        <div class="ai-format-hint">ИИ отвечает <b>JSON-спецификацией компонента</b> (название, префикс, категория, контакты с цветами и описаниями) — она сразу показывается в предпросмотре; можно добавить компонент в библиотеку или на схему. На обычный вопрос ИИ ответит текстом в чате. Настройка подключения — «Настройки» → «ИИ-помощник (API)».</div>
+        <div class="ai-format-hint">Без модели ИИ отвечает <b>JSON-спецификацией компонента</b> (название, префикс, категория, контакты с цветами и описаниями) или <b>планом схемы</b> (components + wires) — схема сразу строится на канве. С 3D-моделью распиновка и вид сверху рисуются <b>векторными контурами</b> по её геометрии, а ИИ подписывает контакты и подбирает цвета по вашему описанию. На обычный вопрос ИИ ответит текстом в чате.</div>
       </div>
       <div class="ai-preview-col">
-        <div id="aiPreview" class="ai-preview"><div class="ai-preview-empty"><span>✦</span>Опишите компонент слева и нажмите «Сгенерировать» — сюда придёт ответ ИИ: предпросмотр распиновки, вид сверху и таблица контактов.</div></div>
+        <div id="aiPreview" class="ai-preview"><div class="ai-preview-empty"><span>✦</span>Опишите компонент и нажмите «Сгенерировать» — или загрузите 3D-модель: здесь появится предпросмотр распиновки, вида сверху и таблица контактов.</div></div>
       </div>
     </div>
     <div class="ai-foot">
@@ -599,7 +616,7 @@
     </div>
     <div class="st-foot">
       <button class="btn ghost st-reset" id="stReset" type="button">Сбросить настройки</button>
-      <div class="st-version" id="stVersion" title="Двойной клик — что нового и история версий">SportWire Studio · версия 1.18.1</div>
+      <div class="st-version" id="stVersion" title="Двойной клик — что нового и история версий">SportWire Studio · версия 1.19.0</div>
       <div class="st-foot-actions">
         <button class="btn primary" id="stDone" type="button">Готово</button>
       </div>
