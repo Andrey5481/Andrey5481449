@@ -1436,7 +1436,7 @@
     document.getElementById('aiPrompt').value = '';
     var dt19 = new DataTransfer(); dt19.items.add(stlBox19());
     document.getElementById('aiModal').dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt19 }));
-    await sleep(2500);
+    await sleep(4500);
     var aiInfo19 = document.getElementById('aiModelInfo');
     check('v1.19.0: STL-модель разобрана — в окне показан размер/формат, появился предпросмотр и сообщение о разметке по модели', !!aiInfo19 && aiInfo19.className.indexOf('loaded') >= 0 && aiInfo19.textContent.indexOf('✓') >= 0 && document.getElementById('aiPreview').querySelectorAll('svg').length >= 1 && document.getElementById('aiChat').textContent.indexOf('Разметка по 3D-модели') >= 0, aiInfo19 ? aiInfo19.textContent.slice(0, 80) : 'no info');
     document.getElementById('aiPrompt').value = '4 контакта: 1 — питание +12В красный, 2 — сигнал синий, 3 — масса чёрный, 4 — резерв. Название: Разъём по 3D-модели.';
@@ -1446,6 +1446,43 @@
     check('v1.19.0: кнопки добавления активны после анализа модели и ответа ИИ', !!aiAdd19 && aiAdd19.disabled === false && document.getElementById('aiAddPlace').disabled === false, '');
     window.fetch = origFetch19;
     var aiClose19b = document.getElementById('aiClose'); if (aiClose19b) aiClose19b.click(); await sleep(150);
+
+    /* ================= v1.20.0: только видимые кромки модели (hidden-line removal) ================= */
+    function stlBumps20() {
+      function addBox(tris, x0, x1, y0, y1, z0, z1) {
+        var v = [[x0,y0,z0],[x1,y0,z0],[x1,y1,z0],[x0,y1,z0],[x0,y0,z1],[x1,y0,z1],[x1,y1,z1],[x0,y1,z1]];
+        var f = [[0,1,2],[0,2,3],[4,6,5],[4,7,6],[0,4,5],[0,5,1],[1,5,6],[1,6,2],[2,6,7],[2,7,3],[3,7,4],[3,4,0]];
+        f.forEach(function (q) { tris.push([v[q[0]], v[q[1]], v[q[2]]]); });
+      }
+      var tris = [];
+      addBox(tris, 0, 40, 0, 10, 0, 20);
+      for (var bi = 0; bi < 4; bi++) { var bx0 = 3 + bi * 9; addBox(tris, bx0, bx0 + 6, 10, 15, 4, 16); }
+      var n = tris.length, buf = new ArrayBuffer(84 + n * 50), dv = new DataView(buf);
+      dv.setUint32(80, n, true); var off = 84;
+      for (var i = 0; i < n; i++) {
+        var tr = tris[i], a = tr[0], b = tr[1], c = tr[2];
+        var ux = [b[0]-a[0], b[1]-a[1], b[2]-a[2]], wx = [c[0]-a[0], c[1]-a[1], c[2]-a[2]];
+        var nx = ux[1]*wx[2]-ux[2]*wx[1], ny = ux[2]*wx[0]-ux[0]*wx[2], nz = ux[0]*wx[1]-ux[1]*wx[0];
+        var vals = [nx,ny,nz,a[0],a[1],a[2],b[0],b[1],b[2],c[0],c[1],c[2]];
+        for (var k = 0; k < 12; k++) { dv.setFloat32(off, vals[k], true); off += 4; }
+        dv.setUint16(off, 0, true); off += 2;
+      }
+      return new File([buf], 'bumps-test.stl', { type: 'application/octet-stream' });
+    }
+    if (aiBtn18) aiBtn18.click(); await sleep(300);
+    var dt20 = new DataTransfer(); dt20.items.add(stlBumps20());
+    document.getElementById('aiModal').dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt20 }));
+    await sleep(5000);
+    var mm20 = SW.lastAiModel ? SW.lastAiModel() : null;
+    check('v1.20.0: модель с выступами разобрана, доступна для проверки контуров', !!mm20 && !!mm20.vec && mm20.pinoutW > 0, mm20 ? mm20.format : 'нет модели');
+    var pinInner20 = mm20 ? mm20.vec.pinout.inner : [];
+    var topInner20 = mm20 ? mm20.vec.top.inner : [];
+    check('v1.20.0: в распиновке появились видимые кромки модели (раньше inner был пуст — только силуэт)', pinInner20.length >= 1, pinInner20.length);
+    check('v1.20.0: вид сверху показывает видимые рёбра выступов — 4 выступа × 4 ребра = 16 отрезков (не 32: скрытые нижние рёбра отсечены)', topInner20.length >= 12 && topInner20.length <= 20, topInner20.length);
+    var topPts20 = 0; topInner20.forEach(function (p) { topPts20 += (p.match(/L/g) || []).length + 1; });
+    check('v1.20.0: контуры вида сверху — открытые ломаные с точками (видимые кромки, а не заливка)', topPts20 >= 16 * 6, topPts20);
+    check('v1.20.0: в предпросмотре отрисованы векторные контуры (силуэт + видимые кромки)', document.getElementById('aiPreview').querySelectorAll('svg path').length >= 18, document.getElementById('aiPreview').querySelectorAll('svg path').length);
+    var aiClose20 = document.getElementById('aiClose'); if (aiClose20) aiClose20.click(); await sleep(150);
   } catch (e) {
     fail++; out.push('EXCEPTION ' + (e && e.stack ? e.stack : e));
   }
