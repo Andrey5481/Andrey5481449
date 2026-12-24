@@ -454,6 +454,11 @@ namespace SportWire
                     Reply(id, false, "Некорректный URL: " + url);
                     return;
                 }
+                /* v1.18.1: .NET Framework по умолчанию предлагает TLS 1.0/1.1 — современные API требуют TLS 1.2+.
+                   Включаем TLS 1.2 (и 1.1) явно, иначе ошибка «Не удалось создать защищенный канал SSL/TLS». */
+                try { ServicePointManager.SecurityProtocol = (SecurityProtocolType)(3072 | 768); }
+                catch { try { ServicePointManager.SecurityProtocol = (SecurityProtocolType)3072; } catch { } }
+                try { ServicePointManager.Expect100Continue = false; } catch { }
                 Dictionary<string, object> headers = payload.ContainsKey("headers") ? payload["headers"] as Dictionary<string, object> : null;
                 Dictionary<string, object> result = await Task.Run(() =>
                 {
@@ -507,6 +512,10 @@ namespace SportWire
                             {
                                 text = sr2.ReadToEnd();
                             }
+                        }
+                        else if (wex.Status == WebExceptionStatus.SecureChannelFailure || wex.Status == WebExceptionStatus.TrustFailure)
+                        {
+                            throw new Exception("Не удалось установить защищённое соединение (SSL/TLS). Проверьте системную дату и время, прокси/VPN и корректность Базового URL (https://…).", wex);
                         }
                         else throw;
                     }
